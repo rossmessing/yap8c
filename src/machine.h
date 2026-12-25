@@ -1,0 +1,104 @@
+// yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
+#pragma once
+#include "arena.h"
+#include "cart.h"
+#include "sound.h"
+#include <string>
+#include <vector>
+
+struct lua_State;
+
+namespace yap8c {
+
+// Everything that must survive a save state. Lives at the start of the block.
+struct Core {
+    Arena arena;          // must be first
+    lua_State *L;         // main state
+    lua_State *cart;      // coroutine the cart runs in
+    uint32_t ticks;       // 60 Hz host frames
+    uint32_t frames;      // frames the cart has presented
+    uint32_t dropped;     // host frames lost to the cart being over budget
+    uint32_t finished;    // cart returned or failed
+    uint32_t wait;        // host frames left before the cart may continue
+    uint32_t spent;       // host frames used by the frame being made
+    uint32_t fps;         // 30 or 60
+    uint32_t load;        // cycles used by the last presented frame
+    uint32_t boost;       // 1 is real speed. More gives slow carts extra CPU.
+    uint32_t steps;       // updates in this frame: 2 when the last one ran over
+    uint32_t stepped;     // updates done so far in this frame
+    uint32_t mark;        // cycle count when the latest update began
+    uint32_t time60;      // cart time, in 60ths of a second
+    uint32_t request;     // what the cart asked the machine to do
+    uint32_t saving;      // 1 + save slot, once cartdata() was called
+    uint32_t paused, cursor, menu_was;
+    uint32_t held[8][8];  // updates each button has been down
+    uint8_t input[8], pending[8], buttons[8]; // now, since last update, seen by the cart
+    int32_t mouse_x, mouse_y, mouse_buttons, mouse_wheel;
+    char menu[6][20];
+    char name[128], next[128], param[256], crumb[128];
+    Sound sound;
+    int16_t heard[(Sound::RATE + 59) / 60]; // what this host frame sounds like
+    uint32_t heard_count;
+    uint8_t rom[Cart::DATA];        // cstore() changes it, so it belongs here
+    uint8_t shown[0x2000];          // the last presented screen
+    uint8_t shown_regs[0x80];       // and the registers that affect its look
+    alignas(16) uint8_t ram[0x10000];
+};
+
+class Machine {
+public:
+    static constexpr uint32_t CYCLES_PER_SECOND = 8u << 20;
+
+    Machine();
+    ~Machine();
+    Machine(const Machine &) = delete;
+    Machine &operator=(const Machine &) = delete;
+
+    bool load(const std::string &lua_source); // code only
+    bool load(const Cart &cart, const std::string &param = "", const std::string &crumb = "");
+    void tick();                              // one 60 Hz host frame, then see video() and core().heard
+
+    size_t state_size() const;                // bytes save() needs right now
+    static size_t state_size_max();
+    size_t save(void *out, size_t capacity) const; // bytes written, 0 on failure
+    bool restore(const void *in, size_t size);     // leaves the machine alone on failure
+
+    Core &core() { return *m_core; }
+    const Core &core() const { return *m_core; }
+    uint32_t cycles() const;
+    uint32_t budget() const { return CYCLES_PER_SECOND / m_core->fps * m_core->boost; }
+
+    void press(int player, uint8_t buttons) { m_core->input[player & 7] = buttons; }
+    void video(uint16_t *rgb565, size_t pitch_in_pixels) const; // 128 x 128
+    void set_boost(uint32_t times);
+
+    // Four games' worth of cartdata, kept outside the block so the host can store it.
+    struct Slot { uint32_t id; uint8_t data[256]; };
+    Slot saves[4] = {};
+
+    // For the cart-facing functions.
+    bool open_save(uint32_t id);
+    void sample();        // time and buttons, once per update
+    bool fetch(const std::string &name, Cart &out);
+
+    ReadFile read;        // how to reach files next to the cart
+    uint32_t seed = 0;    // 0 gives the same random numbers every time
+
+    std::string output;   // printh
+    std::string error;
+
+private:
+    void boot();
+    bool start(const std::string &code);
+    void present();
+    void run();
+    void listen();
+    void run_menu();
+    void fail(const std::string &message);
+    void change_cart();
+    Cart m_cart;
+    Core *m_core;
+    std::vector<const void *> m_static; // code and constants the heap points at
+};
+
+} // namespace yap8c

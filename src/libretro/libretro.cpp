@@ -1,0 +1,232 @@
+// yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
+// The RetroArch (libretro) side of yap8c.
+#include "libretro.h"
+#include "machine.h"
+#include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <fstream>
+#include <iterator>
+#include <memory>
+using namespace yap8c;
+
+static retro_environment_t s_env;
+static retro_video_refresh_t s_video;
+static retro_audio_sample_batch_t s_audio;
+static retro_input_poll_t s_poll;
+static retro_input_state_t s_input;
+static retro_log_printf_t s_log;
+static std::unique_ptr<Machine> s_machine;
+static std::unique_ptr<Cart> s_cart;
+static uint16_t s_screen[128 * 128];
+static uint32_t s_boost = 1;
+static bool s_masks;
+static size_t s_state_size;
+
+static void say(retro_log_level level, const char *text)
+{
+    if (s_log) s_log(level, "[yap8c] %s\n", text);
+}
+
+static void show(const std::string &text)
+{
+    say(RETRO_LOG_ERROR, text.c_str());
+    retro_message m = {text.c_str(), 300};
+    s_env(RETRO_ENVIRONMENT_SET_MESSAGE, &m);
+}
+
+static void read_options()
+{
+    retro_variable v = {"yap8c_cpu", nullptr};
+    s_boost = 1;
+    if (s_env(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value) {
+        if (!std::strncmp(v.value, "2x", 2)) s_boost = 2;
+        else if (!std::strncmp(v.value, "4x", 2)) s_boost = 4;
+    }
+    if (s_machine) s_machine->set_boost(s_boost);
+}
+
+extern "C" {
+
+void retro_set_environment(retro_environment_t env)
+{
+    s_env = env;
+    static const retro_variable options[] = {
+        {"yap8c_cpu", "CPU speed; Accurate|2x (less slowdown)|4x (no slowdown)"},
+        {nullptr, nullptr},
+    };
+    env(RETRO_ENVIRONMENT_SET_VARIABLES, const_cast<retro_variable *>(options));
+}
+
+void retro_set_video_refresh(retro_video_refresh_t f) { s_video = f; }
+void retro_set_audio_sample(retro_audio_sample_t) {}
+void retro_set_audio_sample_batch(retro_audio_sample_batch_t f) { s_audio = f; }
+void retro_set_input_poll(retro_input_poll_t f) { s_poll = f; }
+void retro_set_input_state(retro_input_state_t f) { s_input = f; }
+void retro_set_controller_port_device(unsigned, unsigned) {}
+unsigned retro_api_version() { return RETRO_API_VERSION; }
+unsigned retro_get_region() { return RETRO_REGION_NTSC; }
+void retro_cheat_reset() {}
+void retro_cheat_set(unsigned, bool, const char *) {}
+bool retro_load_game_special(unsigned, const retro_game_info *, size_t) { return false; }
+
+void retro_init()
+{
+    retro_log_callback log;
+    s_log = s_env(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log) ? log.log : nullptr;
+    s_masks = s_env(RETRO_ENVIRONMENT_GET_INPUT_BITMASKS, nullptr);
+}
+
+void retro_deinit()
+{
+    s_machine.reset();
+    s_cart.reset();
+}
+
+void retro_get_system_info(retro_system_info *i)
+{
+    std::memset(i, 0, sizeof *i);
+    i->library_name = "yap8c";
+    i->library_version = "0.1";
+    i->valid_extensions = "p8|png";
+    i->need_fullpath = true; // multi-cart games read the files beside them
+}
+
+void retro_get_system_av_info(retro_system_av_info *i)
+{
+    std::memset(i, 0, sizeof *i);
+    i->geometry.base_width = i->geometry.max_width = 128;
+    i->geometry.base_height = i->geometry.max_height = 128;
+    i->geometry.aspect_ratio = 1;
+    i->timing.fps = 60;
+    i->timing.sample_rate = Sound::RATE;
+}
+
+bool retro_load_game(const retro_game_info *game)
+{
+    if (!game || !game->path) return false;
+    retro_pixel_format format = RETRO_PIXEL_FORMAT_RGB565;
+    if (!s_env(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) return false;
+
+#define B(id, name) {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_##id, name}
+    static retro_input_descriptor pads[8 * 7 + 1];
+    static const retro_input_descriptor pad[7] = {B(LEFT, "Left"), B(RIGHT, "Right"), B(UP, "Up"), B(DOWN, "Down"), B(A, "O"), B(B, "X"), B(START, "Pause menu")};
+#undef B
+    for (unsigned n = 0; n < 8 * 7; ++n) { pads[n] = pad[n % 7]; pads[n].port = n / 7; }
+    s_env(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, pads);
+    uint64_t quirks = RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE | RETRO_SERIALIZATION_QUIRK_PLATFORM_DEPENDENT;
+    s_env(RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS, &quirks);
+
+    const std::string path = game->path;
+    const size_t slash = path.find_last_of("/\\");
+    const std::string folder = slash == std::string::npos ? "" : path.substr(0, slash + 1);
+    const ReadFile read = [folder](const std::string &name, std::string &out) {
+        std::ifstream f(folder + name, std::ios::binary);
+        if (!f) return false;
+        out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        return !f.bad();
+    };
+    std::string data, error;
+    s_cart = std::make_unique<Cart>();
+    if (!read(path.substr(folder.size()), data)) { show("Cannot open " + path); return false; }
+    if (!parse_cart(data, path.substr(folder.size()), read, *s_cart, error)) { show(error); return false; }
+    s_machine = std::make_unique<Machine>();
+    s_machine->read = read;
+    s_machine->seed = uint32_t(std::time(nullptr));
+    s_state_size = 0;
+    if (!s_machine->load(*s_cart)) say(RETRO_LOG_ERROR, s_machine->error.c_str()); // the screen explains it
+    read_options();
+    return true;
+}
+
+void retro_unload_game()
+{
+    s_machine.reset();
+    s_cart.reset();
+}
+
+void retro_reset()
+{
+    if (!s_machine) return;
+    s_machine->load(*s_cart);
+    s_machine->set_boost(s_boost);
+}
+
+void retro_run()
+{
+    if (!s_machine) return;
+    Core &c = s_machine->core();
+    bool changed = false;
+    if (s_env(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &changed) && changed) read_options();
+    if (c.boost != s_boost) s_machine->set_boost(s_boost); // a loaded state may carry another speed
+
+    s_poll();
+    // PICO-8's button order. O and X sit on A and B.
+    static const unsigned order[7] = {RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT, RETRO_DEVICE_ID_JOYPAD_UP,
+        RETRO_DEVICE_ID_JOYPAD_DOWN, RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_START};
+    for (int p = 0; p < 8; ++p) {
+        uint8_t bits = 0;
+        const int mask = s_masks ? s_input(p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_MASK) : 0;
+        for (int b = 0; b < 7; ++b)
+            if (s_masks ? mask >> order[b] & 1 : s_input(p, RETRO_DEVICE_JOYPAD, 0, order[b])) bits |= 1 << b;
+        s_machine->press(p, bits);
+    }
+    auto mouse = [](unsigned id) { return s_input(0, RETRO_DEVICE_MOUSE, 0, id); };
+    c.mouse_x = std::clamp(c.mouse_x + mouse(RETRO_DEVICE_ID_MOUSE_X), 0, 127);
+    c.mouse_y = std::clamp(c.mouse_y + mouse(RETRO_DEVICE_ID_MOUSE_Y), 0, 127);
+    c.mouse_buttons = (mouse(RETRO_DEVICE_ID_MOUSE_LEFT) ? 1 : 0) | (mouse(RETRO_DEVICE_ID_MOUSE_RIGHT) ? 2 : 0) | (mouse(RETRO_DEVICE_ID_MOUSE_MIDDLE) ? 4 : 0);
+    c.mouse_wheel = (mouse(RETRO_DEVICE_ID_MOUSE_WHEELUP) ? 1 : 0) - (mouse(RETRO_DEVICE_ID_MOUSE_WHEELDOWN) ? 1 : 0);
+    if (s_input(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED)) { // touch screens
+        c.mouse_x = std::clamp((s_input(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X) + 0x7fff) * 128 / 0xffff, 0, 127);
+        c.mouse_y = std::clamp((s_input(0, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y) + 0x7fff) * 128 / 0xffff, 0, 127);
+        c.mouse_buttons |= 1;
+    }
+
+    s_machine->tick();
+    if (!s_machine->output.empty()) { say(RETRO_LOG_INFO, s_machine->output.c_str()); s_machine->output.clear(); }
+    if (!s_machine->error.empty()) { say(RETRO_LOG_ERROR, s_machine->error.c_str()); s_machine->error.clear(); }
+    s_machine->video(s_screen, 128);
+    s_video(s_screen, 128, 128, 128 * 2);
+    int16_t both[2 * (sizeof c.heard / sizeof *c.heard)]; // left and right
+    for (uint32_t i = 0; i < c.heard_count; ++i) both[i * 2] = both[i * 2 + 1] = c.heard[i];
+    s_audio(both, c.heard_count);
+}
+
+// Carts use more memory as they run, but rewind and run-ahead ask for the size once.
+// So the size has room to grow, and never shrinks while a game is loaded.
+size_t retro_serialize_size()
+{
+    if (!s_machine) return 0;
+    const size_t mb = 1 << 20, now = s_machine->state_size(), max = Machine::state_size_max();
+    if (now > s_state_size) s_state_size = std::min(std::max(2 * mb, (now + mb / 2 + mb - 1) / mb * mb), max);
+    return s_state_size;
+}
+
+bool retro_serialize(void *out, size_t size)
+{
+    if (!s_machine) return false;
+    const size_t n = s_machine->save(out, size);
+    if (!n) return false;
+    std::memset(static_cast<char *>(out) + n, 0, size - n);
+    return true;
+}
+
+bool retro_unserialize(const void *in, size_t size) { return s_machine && s_machine->restore(in, size); }
+
+void *retro_get_memory_data(unsigned id)
+{
+    if (!s_machine) return nullptr;
+    if (id == RETRO_MEMORY_SAVE_RAM) return s_machine->saves;
+    return id == RETRO_MEMORY_SYSTEM_RAM ? s_machine->core().ram : nullptr;
+}
+
+size_t retro_get_memory_size(unsigned id)
+{
+    if (!s_machine) return 0;
+    if (id == RETRO_MEMORY_SAVE_RAM) return sizeof s_machine->saves;
+    return id == RETRO_MEMORY_SYSTEM_RAM ? sizeof s_machine->core().ram : 0;
+}
+
+} // extern "C"

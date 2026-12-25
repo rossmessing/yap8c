@@ -1,0 +1,473 @@
+// yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
+#include "machine.h"
+#include "api.h"
+#include "draw.h"
+#include "yap8c_num.h"
+#include "relocate.h"
+#include "lua.h"
+#include "lauxlib.h"
+#include "lopcodes.h"
+#include "lstate.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <new>
+
+namespace yap8c {
+
+static constexpr size_t BLOCK = YAP8C_ARENA_SIZE;
+
+// Added after the cart's own code, as PICO-8 does, so that it sees the cart's locals.
+static const char LOOP[] =
+    "\nlocal _y8step,_y8due,_y8flip=... if _init then _init() end "
+    "while _update60 or _update or _draw do "
+    "repeat _y8step(_update60) if _update60 then _update60() elseif _update then _update() end until _y8due() "
+    "if _draw then _draw() end _y8flip() end";
+
+// PICO-8 makes these local to every cart, so they still work where _ENV is replaced.
+// Same line as the cart's first, which keeps line numbers right.
+#define NAMES \
+    "add,atan2,band,bnot,bor,bxor,ceil,chr,circ,circfill,clip,color,cos,del,deli," \
+    "fget,fillp,flr,fset,line,lshr,max,memcpy,memset,mget,mid,min,mset,ord,oval," \
+    "ovalfill,pal,palt,peek,peek2,peek4,pget,poke,poke2,poke4,pset,rect,rectfill," \
+    "rotl,rotr,sget,shl,shr,sin,spr,srand,sset,sspr,sub,time,tline,tonum,tostr"
+static const char HEAD[] = "local " NAMES "=" NAMES " ";
+
+// Plain Lua costs exactly what PICO-8 charges for foreach.
+static const char PRELUDE[] = "function foreach(t,f) for v in all(t) do f(v) end end";
+
+struct Header {
+    char magic[4];
+    uint32_t layout;      // rejects builds that lay the heap out differently
+    uint32_t used;
+    uint32_t statics;
+    uint64_t address;
+};
+
+static uint32_t layout()
+{
+    const uint32_t sizes[] = {1, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
+                              sizeof(TValue), sizeof(Node), sizeof(Proto), sizeof(CallInfo), OP_EXTRAARG};
+    uint32_t h = 2166136261u;
+    for (uint32_t v : sizes) h = (h ^ v) * 16777619u;
+    return h;
+}
+
+static Core *new_block()
+{
+#ifdef _WIN32
+    void *p = _aligned_malloc(BLOCK, BLOCK);
+#else
+    void *p = nullptr;
+    if (posix_memalign(&p, BLOCK, BLOCK)) p = nullptr;
+#endif
+    if (!p) throw std::bad_alloc();
+    return static_cast<Core *>(p);
+}
+
+static void free_block(void *p)
+{
+#ifdef _WIN32
+    _aligned_free(p);
+#else
+    std::free(p);
+#endif
+}
+
+Machine::Machine() : m_core(new_block()) { boot(); }
+Machine::~Machine() { free_block(m_core); }
+
+void Machine::boot()
+{
+    std::memset(static_cast<void *>(m_core), 0, sizeof(Core));
+    m_core->arena.init(sizeof(Core), BLOCK);
+    m_core->fps = 30;
+    m_core->boost = m_core->steps = 1;
+    m_core->time60 = 2;
+    m_core->sound.reset();
+    reset_draw_state(m_core->ram);
+    std::memcpy(m_core->shown_regs, m_core->ram + 0x5f00, 0x80);
+    seed_random(*m_core, 0);
+    m_core->finished = 1;
+    lua_State *L = m_core->L = lua_newstate(Arena::lua, m_core);
+    if (!L) throw std::bad_alloc();
+    Running scope(this);
+    open_api(L);
+    if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=yap8c") || lua_pcall(L, 0, 0, 0)) throw std::bad_alloc();
+    lua_setpico8memory(L, m_core->ram);
+
+    m_static.assign(api_hidden, api_hidden + api_hidden_count);
+    m_static.push_back(reinterpret_cast<const void *>(Arena::lua));
+    m_static.push_back(lua_version(nullptr));
+    m_static.push_back(lua_dummynode());
+    if (G(L)->panic) m_static.push_back(reinterpret_cast<const void *>(G(L)->panic));
+    m_static.push_back(reinterpret_cast<const void *>(api_flip));
+    lua_pushglobaltable(L);
+    for (lua_pushnil(L); lua_next(L, -2); lua_pop(L, 1))
+        if (lua_CFunction f = lua_tocfunction(L, -1)) m_static.push_back(reinterpret_cast<const void *>(f));
+    lua_pop(L, 1);
+}
+
+bool Machine::load(const std::string &source)
+{
+    Cart c;
+    c.code = source;
+    return load(c);
+}
+
+bool Machine::load(const Cart &cart, const std::string &param, const std::string &crumb)
+{
+    Core &c = *m_core;
+    const uint32_t boost = c.boost;
+    uint8_t input[8];
+    std::memcpy(input, c.input, 8);
+    if (&cart != &m_cart) m_cart = cart;
+    error.clear();
+    boot();
+    c.boost = boost;
+    std::memcpy(c.input, input, 8);
+    std::memcpy(c.rom, cart.rom, Cart::DATA);
+    std::memcpy(c.ram, cart.rom, Cart::DATA);
+    if (seed) seed_random(c, seed = seed * 1664525u + 1013904223u);
+    std::snprintf(c.name, sizeof(c.name), "%s", cart.name.c_str());
+    std::snprintf(c.param, sizeof(c.param), "%s", param.c_str());
+    std::snprintf(c.crumb, sizeof(c.crumb), "%s", crumb.c_str());
+
+    lua_State *L = c.L;
+    Running scope(this);
+    lua_State *co = c.cart = lua_newthread(L);
+    lua_setfield(L, LUA_REGISTRYINDEX, "yap8c.cart");
+    const std::string code = HEAD + cart.code + LOOP;
+    if (luaL_loadbuffer(co, code.data(), code.size(), "=cart") != LUA_OK) {
+        const char *why = lua_tostring(co, -1);
+        fail(why ? why : "syntax error");
+        return false;
+    }
+    lua_pushcfunction(co, api_step);
+    lua_pushcfunction(co, api_due);
+    lua_pushcfunction(co, api_flip);
+    G(L)->cpu = 0;
+    c.finished = 0;
+    return true;
+}
+
+bool Machine::fetch(const std::string &name, Cart &out)
+{
+    std::string data, why;
+    for (const char *ending : {"", ".p8", ".p8.png"})
+        if (read && read(name + ending, data)) return parse_cart(data, name + ending, read, out, why);
+    return false;
+}
+
+bool Machine::open_save(uint32_t id)
+{
+    Slot *slot = nullptr;
+    for (Slot &s : saves) if (s.id == id) slot = &s;
+    const bool known = slot;
+    if (!slot) for (Slot &s : saves) if (!s.id) { slot = &s; break; }
+    if (!slot) slot = &saves[3];
+    if (slot->id != id) { slot->id = id; std::memset(slot->data, 0, 256); }
+    std::memcpy(m_core->ram + 0x5e00, slot->data, 256);
+    m_core->saving = uint32_t(slot - saves) + 1;
+    return known;
+}
+
+void Machine::sample()
+{
+    Core &c = *m_core;
+    c.time60 += c.fps == 60 ? 1 : 2;
+    for (int p = 0; p < 8; ++p) {
+        c.buttons[p] = c.pending[p];
+        c.pending[p] = c.input[p];
+        c.ram[0x5f4c + p] = c.buttons[p];
+        for (int b = 0; b < 8; ++b) c.held[p][b] = c.buttons[p] >> b & 1 ? c.held[p][b] + 1 : 0;
+    }
+}
+
+void Machine::set_boost(uint32_t times) { m_core->boost = times < 1 ? 1 : times; }
+
+void Machine::present()
+{
+    Core &c = *m_core;
+    std::memcpy(c.shown, Draw(c.ram).screen, sizeof(c.shown));
+    std::memcpy(c.shown_regs, c.ram + 0x5f00, 0x80);
+}
+
+// Shows why the cart stopped, in place of its picture.
+void Machine::fail(const std::string &message)
+{
+    Core &c = *m_core;
+    error = message;
+    reset_draw_state(c.ram);
+    Draw(c.ram).cls(0);
+    c.ram[0x5f36] = 0x80; // wrap
+    int x, y;
+    auto say = [&](const std::string &s, int colour, int top) {
+        c.ram[0x5f25] = uint8_t(colour);
+        Draw(c.ram).print(s.data(), s.size(), true, 2, top, x, y);
+    };
+    say("this cart stopped", 8, 4);
+    say(message.substr(0, 400), 6, 14);
+    present();
+    c.finished = 1;
+    c.wait = 0;
+}
+
+void Machine::change_cart()
+{
+    Core &c = *m_core;
+    const uint32_t what = c.request;
+    const std::string name = c.name, next = what == BACK ? c.crumb : c.next, param = c.param, crumb = c.crumb;
+    c.request = NOTHING;
+    if (what == STOP) { present(); c.finished = 1; return; }
+    if (what == RESTART) {
+        if (m_cart.name == name) { load(m_cart, param, crumb); return; }
+        Cart same;
+        if (fetch(name, same)) load(same, param, crumb);
+        else fail("can't find " + name);
+        return;
+    }
+    Cart other;
+    if (!next.empty() && next[0] == '#') fail("this game wants to download " + next + ", which yap8c doesn't do. put that cart next to this one.");
+    else if (fetch(next, other)) load(other, param, what == BACK ? "" : crumb.empty() ? "" : name);
+    else fail("this game needs another cart: " + next + ". put it in the same folder.");
+}
+
+void Machine::tick()
+{
+    ++m_core->ticks;
+    run();
+    listen();
+}
+
+// 22050 samples a second is 367.5 a frame, so frames take turns.
+void Machine::listen()
+{
+    Core &c = *m_core;
+    c.heard_count = Sound::RATE / 60 + (c.ticks & 1);
+    if (c.paused && c.ram[0x5f2f] != 2) std::memset(c.heard, 0, sizeof c.heard);
+    else c.sound.render(c.ram, c.heard, int(c.heard_count), c.ram[0x5f2f] == 1);
+}
+
+// A frame may spend its whole budget at once; anything over costs whole host frames.
+void Machine::run()
+{
+    Core &c = *m_core;
+    for (int p = 0; p < 8; ++p) c.pending[p] |= c.input[p];
+    const uint8_t menu = c.input[0];
+    const bool start = menu & 64 && !(c.menu_was & 64);
+    if (c.paused) { run_menu(); c.menu_was = menu; return; }
+    c.menu_was = menu;
+    if (start) {
+        if (c.ram[0x5f30] & 1) c.ram[0x5f30] = 0; // the cart wants this press for itself
+        else { c.paused = 1; c.cursor = 0; return; }
+    }
+    if (c.finished) return;
+    if (c.wait) { --c.wait; return; }
+
+    global_State *g = G(c.L);
+    const bool resumed = g->preempting;
+    const uint32_t slice = CYCLES_PER_SECOND / 60 * c.boost;
+    if (g->cpu > 0xc0000000u) { g->cpu -= 0x80000000u; g->cpulimit -= 0x80000000u; c.mark -= 0x80000000u; }
+    if (resumed) {
+        ++c.dropped;
+        ++c.spent;
+        g->cpulimit += slice;
+    }
+    else {
+        c.spent = (c.fps == 60 ? 1 : 2) * c.steps;
+        g->cpulimit = budget() * c.steps;
+        g->cpu = 0;
+    }
+    g->preempting = 0;
+
+    Running scope(this);
+    const int status = lua_resume(c.cart, nullptr, !resumed && lua_status(c.cart) == LUA_OK ? 3 : 0);
+    if (status == LUA_YIELD && g->preempting) {
+        if (!resumed) c.wait = c.spent - 1; // the budget just spent covered these host frames
+        return;
+    }
+    c.load = g->cpu;
+    if (!resumed && c.fps == 60 && c.spent > c.steps) c.spent = c.steps; // the first frame finds out how long it is
+    if (status == LUA_YIELD) {
+        if (c.request > FLIPPED) { change_cart(); return; }
+        if (c.request == FLIPPED) sample();
+        c.request = NOTHING;
+        ++c.frames;
+        present();
+        if (!resumed) c.wait = c.spent - 1;
+        else if (c.fps == 30 && c.spent & 1) c.wait = 1;
+    }
+    else if (status == LUA_OK) { present(); c.finished = 1; }
+    else fail(lua_isstring(c.cart, -1) ? lua_tostring(c.cart, -1) : "error");
+    if (c.saving) std::memcpy(saves[c.saving - 1].data, c.ram + 0x5e00, 256);
+}
+
+// ---- pause menu: continue, the cart's own items, restart ----
+
+static int menu_rows(const Core &c, int *rows)
+{
+    int n = 0;
+    rows[n++] = 0;
+    for (int i = 1; i <= 5; ++i) if (c.menu[i][0]) rows[n++] = i;
+    rows[n++] = 6;
+    return n;
+}
+
+void Machine::run_menu()
+{
+    Core &c = *m_core;
+    int rows[7];
+    const int n = menu_rows(c, rows);
+    const uint32_t hit = c.input[0] & ~c.menu_was;
+    if (hit & 4) c.cursor = (c.cursor + uint32_t(n) - 1) % uint32_t(n);
+    if (hit & 8) c.cursor = (c.cursor + 1) % uint32_t(n);
+    const int row = rows[c.cursor % uint32_t(n)];
+    auto close = [&] { c.paused = 0; std::memset(c.pending, 0, 8); };
+    if (hit & 64 && row == 0) { close(); return; }
+    if (!(hit & (row >= 1 && row <= 5 ? 0x73 : 0x70))) return;
+    if (row == 0) { close(); return; }
+    if (row == 6) { close(); c.request = RESTART; change_cart(); return; }
+    lua_State *L = c.L;
+    Running scope(this);
+    bool stay = false;
+    lua_getfield(L, LUA_REGISTRYINDEX, "yap8c.menu");
+    lua_rawgeti(L, -1, row);
+    if (lua_isfunction(L, -1)) {
+        global_State *g = G(L);
+        const uint32_t cpu = g->cpu, limit = g->cpulimit, was = g->preempting;
+        g->cpu = 0;
+        g->cpulimit = CYCLES_PER_SECOND; // plenty, and never reached by a sane callback
+        g->preempting = 0;
+        lua_pushinteger(L, int(hit & 0x73));
+        if (lua_pcall(L, 1, 1, 0) == LUA_OK) stay = lua_toboolean(L, -1);
+        g->cpu = cpu;
+        g->cpulimit = limit;
+        g->preempting = was;
+        if (c.request > FLIPPED) { lua_settop(L, 0); close(); change_cart(); return; }
+    }
+    lua_settop(L, 0);
+    if (!stay && hit & 0x70) close();
+}
+
+// ---- picture ----
+
+static const uint32_t PALETTE[32] = {
+    0x000000, 0x1d2b53, 0x7e2553, 0x008751, 0xab5236, 0x5f574f, 0xc2c3c7, 0xfff1e8,
+    0xff004d, 0xffa300, 0xffec27, 0x00e436, 0x29adff, 0x83769c, 0xff77a8, 0xffccaa,
+    0x291814, 0x111d35, 0x422136, 0x125359, 0x742f29, 0x49333b, 0xa28879, 0xf3ef7d,
+    0xbe1250, 0xff6c24, 0xa8e72e, 0x00b543, 0x065ab5, 0x754665, 0xff6e59, 0xff9d81};
+
+static uint16_t rgb565(int c)
+{
+    const uint32_t v = PALETTE[(c & 15) | (c & 0x80) >> 3];
+    return uint16_t((v >> 19 & 31) << 11 | (v >> 10 & 63) << 5 | (v >> 3 & 31));
+}
+
+void Machine::video(uint16_t *out, size_t pitch) const
+{
+    const Core &c = *m_core;
+    const uint8_t *r = c.shown_regs;
+    const int mode = r[0x2c], raster = r[0x5f];
+    uint16_t plain[16], other[16];
+    for (int i = 0; i < 16; ++i) { plain[i] = rgb565(r[0x10 + i]); other[i] = rgb565(r[0x60 + i]); }
+    for (int y = 0; y < 128; ++y) {
+        uint16_t *to = out + size_t(y) * pitch;
+        for (int x = 0; x < 128; ++x) {
+            int u = x, v = y;
+            if (mode) {
+                if ((mode & 0xbc) == 0x84) {            // turned
+                    if (mode & 1) { u = y; v = x; }
+                    if (mode & 2) u = 127 - u;
+                    if ((mode + 1) & 2) v = 127 - v;
+                }
+                else {
+                    if ((mode & 0xbd) == 5) u = x < 64 ? x : 127 - x;
+                    else if ((mode & 0xbd) == 1) u = x / 2;
+                    else if ((mode & 0xbd) == 0x81) u = 127 - x;
+                    if ((mode & 0xbe) == 6) v = y < 64 ? y : 127 - y;
+                    else if ((mode & 0xbe) == 2) v = y / 2;
+                    else if ((mode & 0xbe) == 0x82) v = 127 - y;
+                }
+            }
+            const int p = c.shown[v * 64 + u / 2] >> (u & 1) * 4 & 15;
+            const bool line = r[0x70 + v / 8] >> (v & 7) & 1;
+            if (raster == 0x10 && line) to[x] = other[p];
+            else if ((raster & 0x30) == 0x30 && (raster & 15) == p) to[x] = other[(v / 8 + line) & 15];
+            else to[x] = plain[p];
+        }
+    }
+    if (!c.paused) return;
+    static thread_local uint8_t box[0x10000];
+    std::memset(box, 0, sizeof(box));
+    reset_draw_state(box);
+    int rows[7], x, y;
+    const int n = menu_rows(c, rows), top = 60 - n * 4, left = 24, right = 103, bottom = top + n * 8 + 8;
+    Draw d(box);
+    box[0x5f25] = 7;
+    d.rect(left, top, right, bottom, d.ink());
+    for (int i = 0; i < n; ++i) {
+        const char *label = rows[i] == 0 ? "continue" : rows[i] == 6 ? "restart cart" : c.menu[rows[i]];
+        const bool here = uint32_t(i) == c.cursor % uint32_t(n);
+        box[0x5f25] = here ? 7 : 6;
+        d.print(label, std::strlen(label), true, left + (here ? 9 : 8), top + 5 + i * 8, x, y);
+        if (here) d.print("\x17", 1, true, left + 3, top + 5 + i * 8, x, y);
+    }
+    for (int py = top; py <= bottom; ++py)
+        for (int px = left; px <= right; ++px)
+            out[size_t(py) * pitch + size_t(px)] = rgb565(box[0x6000 + py * 64 + px / 2] >> (px & 1) * 4 & 15);
+}
+
+uint32_t Machine::cycles() const { return G(m_core->L)->cpu; }
+
+size_t Machine::state_size() const
+{
+    return sizeof(Header) + m_static.size() * sizeof(void *) + m_core->arena.high;
+}
+
+size_t Machine::state_size_max() { return BLOCK + 65536; }
+
+size_t Machine::save(void *out, size_t capacity) const
+{
+    const size_t total = state_size(), statics = m_static.size() * sizeof(void *);
+    if (capacity < total) return 0;
+    Header h = {{'Y', 'A', 'P', '8'}, layout(), m_core->arena.high, uint32_t(m_static.size()),
+                uint64_t(reinterpret_cast<uintptr_t>(m_core))};
+    char *p = static_cast<char *>(out);
+    std::memcpy(p, &h, sizeof(h));
+    std::memcpy(p + sizeof(h), m_static.data(), statics);
+    std::memcpy(p + sizeof(h) + statics, m_core, h.used);
+    return total;
+}
+
+bool Machine::restore(const void *in, size_t size)
+{
+    Header h;
+    if (size < sizeof(h)) return false;
+    std::memcpy(&h, in, sizeof(h));
+    const size_t statics = m_static.size() * sizeof(void *);
+    if (std::memcmp(h.magic, "YAP8", 4) || h.layout != layout() || h.statics != m_static.size() ||
+        h.used < sizeof(Core) || h.used > BLOCK || size < sizeof(h) + statics + h.used)
+        return false;
+    const char *p = static_cast<const char *>(in) + sizeof(h);
+    const char *block = p + statics;
+
+    // Same block, same code: rewind, run-ahead and netplay all land here.
+    if (h.address == reinterpret_cast<uintptr_t>(m_core) && !std::memcmp(p, m_static.data(), statics)) {
+        std::memcpy(static_cast<void *>(m_core), block, h.used);
+        return true;
+    }
+
+    std::vector<const void *> old(m_static.size());
+    std::memcpy(old.data(), p, statics);
+    Core *copy = new_block();
+    std::memcpy(static_cast<void *>(copy), block, h.used);
+    const bool ok = copy->arena.high == h.used &&
+        relocate(copy, reinterpret_cast<const char *>(uintptr_t(h.address)),
+                 reinterpret_cast<const char *>(m_core), old.data(), m_static.data(), old.size());
+    if (ok) std::memcpy(static_cast<void *>(m_core), copy, h.used);
+    free_block(copy);
+    return ok;
+}
+
+} // namespace yap8c

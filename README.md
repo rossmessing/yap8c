@@ -1,0 +1,68 @@
+# yap8c
+
+Yet Another PICO-8 Core: an open reimplementation of the PICO-8 runtime as a RetroArch
+(libretro) core. It aims to behave exactly like PICO-8, including where games slow down.
+Not affiliated with or endorsed by Lexaloffle.
+
+**Status: playable, with sound.** Cartridges (`.p8`, `.p8.png`), graphics, sound, music,
+controls, mouse, saves, multi-cart games, save states and rewind work.
+
+Two ideas set it apart:
+
+1. **One-block machines.** The Lua heap, PICO-8 RAM and counters live in one aligned
+   block. A save state is a copy of it. Loading at another address, or in another
+   process, rewrites the pointers.
+2. **A virtual CPU.** Lua instructions are charged cycles, and a cart that exceeds its
+   budget is paused and resumed, so timing doesn't depend on the device.
+
+CPU costs were measured on PICO-8 0.2.7 by timing small carts with `stat(1)`: per
+instruction in `third_party/z8lua/yap8c_cost.h`, per function in `src/api.cpp` and
+`tools/patch_z8lua.py`, per drawing function in `src/draw.cpp` and `src/text.cpp`.
+
+Sound (`src/sound.cpp`) was worked out from recordings of PICO-8 0.2.7. It is part of the
+block and uses only whole numbers, so states restore it exactly on every device.
+
+## Build and test
+
+    cmake -S . -B build && cmake --build build -j
+    ctest --test-dir build
+    ./build/yap8c_host build/yap8c_libretro.dylib cart.p8.png   # .so on Linux
+
+The core is `build/yap8c_libretro`, its description `dist/yap8c_libretro.info`.
+For H700 handhelds with muOS: `tools/build_cube.sh`, then `tools/install_cube.sh`.
+
+`tools/check_carts.sh FOLDER` plays every cart in a folder, checking save states on the
+way. `tools/check_draw.sh` and `tools/check_costs.sh` compare pictures and CPU costs with
+output captured from PICO-8 (carts in `tests/ref` and from `tools/calibrate.py`).
+
+Sound is compared with recordings too: `tools/sound_carts.py` and `tools/live_carts.py`
+write the carts, `tools/cube_sound.sh` records them in your own PICO-8 on a handheld, and
+`tools/check_sound.sh` and `tools/live_compare.py` compare.
+
+To check CPU costs, run the carts from `tools/calibrate.py write SET` in your own copy of
+PICO-8 and compare the output. PICO-8 is only run and observed, never disassembled.
+Its files must not be committed.
+
+## Known limits
+
+- States only load on machines with the same pointer size, byte order and heap layout.
+- State files are trusted. A deliberately corrupted file could crash the core.
+- Noise is random, so it matches PICO-8 in loudness and character, not sample by sample.
+- Slides can be off by one pitch step in 1554, and some sounds that use other sounds as
+  instruments drift slightly in phase. `stat` sound values can be one tick apart.
+- No keyboard input.
+- RetroArch may open `.p8.png` files as pictures. Turn off Settings > User Interface >
+  "Use Built-In Image Viewer" (`builtin_imageviewer_enable = "false"`; muOS already does).
+- `cstore` changes last only until the game is closed.
+- Carts that download others while running (`load("#id")`) show which cart is missing.
+- Circle and oval CPU costs are fitted, mostly within a few percent of PICO-8's.
+- After loading, frame pacing can differ from PICO-8 by one or a few frames.
+
+## Licence and credits
+
+GPL-3.0-or-later. Includes [z8lua](https://github.com/samhocevar/z8lua) by Sam Hocevar
+(Lua, MIT; `fix32.h` and `lpico8lib.c`, WTFPL), modified by `tools/patch_z8lua.py`.
+[Eris](https://github.com/fnuecke/eris) by Florian Nuecke (MIT) is used only by the
+benchmark. The random number generator and circles follow zepto8 (WTFPL). PNG reading is
+[LodePNG](https://github.com/lvandeve/lodepng) (zlib licence). The font is CC-0.
+PICO-8 is by Joseph White (zep): <https://www.lexaloffle.com/pico-8.php>

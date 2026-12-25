@@ -1,0 +1,7 @@
+# The user's own licensed PICO-8. Never commit or redistribute.
+lexaloffle-pico-8-distros/
+pico-8*.zip
+reference/
+
+build/
+.DS_Store

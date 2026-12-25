@@ -1,0 +1,461 @@
+// yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
+// Circles follow zepto8 by Sam Hocevar (WTFPL). Everything is checked against PICO-8 0.2.7's output.
+#include "draw.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+
+namespace yap8c {
+
+static int even(int n) { return n < 2 ? 2 : n & ~1; }
+
+void reset_draw_state(uint8_t *ram)
+{
+    static const uint8_t second[16] = {0x00, 0x01, 0x12, 0x13, 0x24, 0x15, 0xd6, 0x67, 0x48, 0x49, 0x9a, 0x3b, 0xdc, 0x5d, 0x8e, 0xef};
+    uint8_t rng[8];
+    std::memcpy(rng, ram + 0x5f44, 8);
+    std::memset(ram + 0x5f00, 0, 0x80);
+    std::memcpy(ram + 0x5f44, rng, 8);
+    for (int i = 0; i < 16; ++i) ram[0x5f00 + i] = ram[0x5f10 + i] = uint8_t(i);
+    ram[0x5f00] = 0x10;
+    ram[0x5f22] = ram[0x5f23] = 128;
+    ram[0x5f25] = 6;
+    ram[0x5f55] = 0x60;
+    ram[0x5f56] = 0x20;
+    ram[0x5f57] = 0x80;
+    ram[0x5f5e] = 0xff;
+    std::memcpy(ram + 0x5f60, second, 16);
+}
+
+Draw::Draw(uint8_t *r) : ram(r)
+{
+    // Only whole 8 KB pages that hold pixels can be drawn to or from.
+    auto page = [&](int v, int normal) { v &= 0xe0; return ram + (v == 0 || v == 0x60 || v >= 0x80 ? v : normal) * 256; };
+    screen = page(ram[0x5f55], 0x60);
+    sheet = page(ram[0x5f54], 0);
+    camx = int16_t(ram[0x5f28] | ram[0x5f29] << 8);
+    camy = int16_t(ram[0x5f2a] | ram[0x5f2b] << 8);
+    x0 = std::min<int>(ram[0x5f20], 128);
+    y0 = std::min<int>(ram[0x5f21], 128);
+    x1 = std::min<int>(ram[0x5f22], 128);
+    y1 = std::min<int>(ram[0x5f23], 128);
+    write = ram[0x5f5e] & 15;
+    read = ram[0x5f5e] >> 4;
+    masked = ram[0x5f5e] != 0xff && ram[0x5f5e];
+    patterned = ram[0x5f33] & 2;
+}
+
+Ink Draw::ink() const
+{
+    const uint8_t pen = ram[0x5f25];
+    Ink k;
+    k.on = ram[0x5f00 + (pen & 15)] & 15;
+    k.off = ram[0x5f00 + (pen >> 4)] & 15;
+    k.pattern = uint16_t(ram[0x5f31] | ram[0x5f32] << 8);
+    k.clear = ram[0x5f33] & 1;
+    k.invert = false;
+    if (ram[0x5f33] & 4) {
+        const uint8_t both = ram[0x5f60 + k.on];
+        k.on = both & 15;
+        k.off = both >> 4;
+    }
+    return k;
+}
+
+Ink Draw::ink(int32_t c)
+{
+    ram[0x5f25] = uint8_t(c >> 16);
+    if (c & 0x10000000 && ram[0x5f34] & 1) {
+        ram[0x5f31] = uint8_t(c);
+        ram[0x5f32] = uint8_t(c >> 8);
+        ram[0x5f33] = uint8_t(c >> 24 & 7);
+        patterned = ram[0x5f33] & 2;
+    }
+    Ink k = ink();
+    k.invert = (c & 0x18000000) == 0x18000000 && ram[0x5f34] & 2;
+    return k;
+}
+
+void Draw::raw(int x, int y, int c)
+{
+    uint8_t &b = screen[y * 64 + (x >> 1)];
+    if (masked) {
+        const int old = b >> (x & 1) * 4 & 15;
+        c = (old & ~write) | (c & write & read);
+    }
+    b = x & 1 ? uint8_t((b & 0x0f) | c << 4) : uint8_t((b & 0xf0) | c);
+}
+
+static inline bool holed(uint16_t pattern, int x, int y) { return pattern >> (15 - (x & 3) - 4 * (y & 3)) & 1; }
+
+int Draw::dot(int x, int y, const Ink &k)
+{
+    if (x < x0 || x >= x1 || y < y0 || y >= y1) return 0;
+    if (k.pattern && holed(k.pattern, x, y)) { if (!k.clear) raw(x, y, k.off); }
+    else raw(x, y, k.on);
+    return 0;
+}
+
+void Draw::span(int ax, int bx, int y, const Ink &k)
+{
+    if (y < y0 || y >= y1) return;
+    if (ax > bx) std::swap(ax, bx);
+    ax = std::max(ax, x0);
+    bx = std::min(bx, x1 - 1);
+    if (ax > bx) return;
+    if (k.pattern || masked) { for (; ax <= bx; ++ax) dot(ax, y, k); return; }
+    if (ax & 1) raw(ax++, y, k.on);
+    if (!(bx & 1) && bx >= ax) raw(bx--, y, k.on);
+    if (bx > ax) std::memset(screen + y * 64 + ax / 2, k.on * 0x11, size_t(bx - ax + 1) / 2);
+}
+
+int Draw::cls(int c)
+{
+    std::memset(screen, (c & 15) * 0x11, 0x2000);
+    ram[0x5f20] = ram[0x5f21] = ram[0x5f24] = ram[0x5f26] = ram[0x5f27] = 0;
+    ram[0x5f22] = ram[0x5f23] = 128;
+    return 2048;
+}
+
+// PICO-8 steps lines in 16.16 fixed point from their lower end. Slopes of shallow lines
+// round down, those of steep lines towards zero.
+struct Slope
+{
+    int64_t low, start, slope;
+    Slope(int from, int to, int64_t base, int64_t rise, bool flat)
+    {
+        if (from > to) { std::swap(from, to); base += rise; rise = -rise; }
+        const int64_t run = to - from, r = rise * 65536;
+        low = from;
+        start = base * 65536 + 0x8000;
+        slope = !run ? 0 : r >= 0 || !flat ? r / run : -((-r + run - 1) / run);
+    }
+    int operator()(int a) const { return int((start + slope * (a - low)) >> 16); }
+};
+
+int Draw::line(int ax, int ay, int bx, int by, const Ink &k)
+{
+    const bool flat = std::abs(bx - ax) >= std::abs(by - ay);
+    const int step = flat ? (ax <= bx ? 1 : -1) : (ay <= by ? 1 : -1);
+    const int from = flat ? ax : ay, to = flat ? bx : by;
+    const int lo = flat ? x0 : y0, hi = (flat ? x1 : y1) - 1;
+    const int64_t rise = flat ? by - ay : bx - ax, base = flat ? ay : ax;
+    const Slope b_at(from, to, base, rise, flat);
+    int first = std::min(std::max(from, lo), hi), last = std::min(std::max(to, lo), hi);
+    if ((from < lo && to < lo) || (from > hi && to > hi) || lo > hi) return 2;
+    int n = 0;
+    for (int a = first; ; a += step) {
+        const int b = b_at(a);
+        if (flat) dot(a, b, k); else dot(b, a, k);
+        ++n;
+        if (a == last) break;
+    }
+    return rise ? std::max(n, 2) : even(n / 8);
+}
+
+int Draw::rect(int ax, int ay, int bx, int by, const Ink &k)
+{
+    if (ax > bx) std::swap(ax, bx);
+    if (ay > by) std::swap(ay, by);
+    span(ax, bx, ay, k);
+    if (by != ay) span(ax, bx, by, k);
+    int n = 0;
+    const int w = std::max(0, std::min(bx, x1 - 1) - std::max(ax, x0) + 1), h = std::max(0, std::min(by, y1 - 1) - std::max(ay, y0) + 1);
+    if (ay >= y0 && ay < y1) n += w;
+    if (by >= y0 && by < y1) n += w;
+    for (int y = std::max(ay + 1, y0); y < std::min(by, y1); ++y) { dot(ax, y, k); if (bx != ax) dot(bx, y, k); }
+    if (ax >= x0 && ax < x1) n += h;
+    if (bx >= x0 && bx < x1) n += h;
+    return even((n - 1) / 8);
+}
+
+int Draw::rectfill(int ax, int ay, int bx, int by, const Ink &k)
+{
+    if (ax > bx) std::swap(ax, bx);
+    if (ay > by) std::swap(ay, by);
+    if (k.invert) {
+        for (int y = y0; y < y1; ++y) {
+            if (y < ay || y > by) { span(x0, x1 - 1, y, k); continue; }
+            if (ax > x0) span(x0, ax - 1, y, k);
+            if (bx < x1 - 1) span(bx + 1, x1 - 1, y, k);
+        }
+        return 2048;
+    }
+    const int w = std::min(bx, x1 - 1) - std::max(ax, x0) + 1;
+    ay = std::max(ay, y0);
+    by = std::min(by, y1 - 1);
+    for (int y = ay; y <= by; ++y) span(ax, bx, y, k);
+    return w > 0 && by >= ay ? even(w * (by - ay + 1) / 8) : 2;
+}
+
+// Half-widths of a circle of radius r, by distance from its middle row.
+static void circle_rows(int r, int *half)
+{
+    for (int dx = r, dy = 0, err = 0; dx >= dy; ) {
+        if (dy <= 260) half[dy] = std::max(half[dy], dx);
+        if (dx <= 260) half[dx] = std::max(half[dx], dy);
+        ++dy;
+        if (err < r - 1) err += 1 + 2 * dy;
+        else { --dx; err += 1 + 2 * (dy - dx); }
+    }
+}
+
+int Draw::circ(int x, int y, int r, const Ink &k)
+{
+    if (r < 0 || x + r < x0 || x - r >= x1 || y + r < y0 || y - r >= y1) return 2;
+    for (int dx = r, dy = 0, err = 0; dx >= dy; ) {
+        dot(x + dx, y + dy, k); dot(x - dx, y + dy, k); dot(x + dx, y - dy, k); dot(x - dx, y - dy, k);
+        dot(x + dy, y + dx, k); dot(x - dy, y + dx, k); dot(x + dy, y - dx, k); dot(x - dy, y - dx, k);
+        ++dy;
+        if (err < r - 1) err += 1 + 2 * dy;
+        else { --dx; err += 1 + 2 * (dy - dx); }
+    }
+    return even(int(r * 7.0711f + .5f));
+}
+
+int Draw::circfill(int x, int y, int r, const Ink &k)
+{
+    if (k.invert) {
+        int half[261];
+        std::fill(half, half + 261, -1);
+        if (r >= 0) circle_rows(std::min(r, 260), half);
+        for (int py = y0; py < y1; ++py) {
+            const int h = std::abs(py - y) <= 260 ? half[std::abs(py - y)] : -1;
+            if (h < 0) { span(x0, x1 - 1, py, k); continue; }
+            if (x - h > x0) span(x0, x - h - 1, py, k);
+            if (x + h < x1 - 1) span(x + h + 1, x1 - 1, py, k);
+        }
+        return 2048;
+    }
+    if (r < 0 || x + r < x0 || x - r >= x1 || y + r < y0 || y - r >= y1) return 2;
+    int cost = 0, full = 0; // fitted to PICO-8's measured cost, within 2%
+    auto row = [&](int py, int h) {
+        const int w = std::min(x + h, x1 - 1) - std::max(x - h, x0) + 1;
+        if (py < y0 || py >= y1 || w <= 0) return;
+        span(x - h, x + h, py, k);
+        if (w == 128) full += 17; else cost += (w + 7) / 8;
+    };
+    for (int dx = r, dy = 0, err = 0; dx >= dy; ) {
+        row(y + dy, dx);
+        if (dy) row(y - dy, dx);
+        const int was = dx, at = dy;
+        ++dy;
+        if (err < r - 1) err += 1 + 2 * dy;
+        else { --dx; err += 1 + 2 * (dy - dx); }
+        if (dx != was && was != at) { row(y + was, at); row(y - was, at); } // widest at this height
+    }
+    return even(cost + cost / 51 + 2 + full);
+}
+
+// Ovals and rounded corners are quarter ellipses around whole pixels: radii a and b
+// count the pixels beyond the centre one. The curve is rounded both row by row and
+// column by column, and PICO-8 keeps the pixels of both.
+static int curve(int y, int a, int b)
+{
+    return b ? int(a * std::sqrt(1 - double(y) * y / (double(b) * b)) + .5) : a;
+}
+
+static int reach(int y, int a, int b) // farthest filled pixel in row y
+{
+    if (y <= 0 || !b) return a;
+    const double t = (y - .5) / b;
+    return std::max(curve(y, a, b), int(a * std::sqrt(1 - t * t)));
+}
+
+// Centres: (l, t) for the top left quarter, (r, u) for the bottom right one.
+void Draw::arcs(int l, int t, int r, int u, int a, int b, const Ink &k)
+{
+    auto rows = [&](int y, int c, int sign) {
+        for (int j = 0; j <= b; ++j) {
+            const int py = c + j * sign;
+            if (sign < 0 ? py < y0 : py >= y1) break;
+            if (py < y0 || py >= y1) { if (sign < 0) j = std::max(j, c - y1); else j = std::max(j, y0 - c - 1); continue; }
+            const int x = curve(j, a, b);
+            dot(l - x, py, k);
+            dot(r + x, py, k);
+        }
+        (void)y;
+    };
+    auto columns = [&](int c, int sign) {
+        for (int i = 0; i <= a; ++i) {
+            const int px = c + i * sign;
+            if (sign < 0 ? px < x0 : px >= x1) break;
+            if (px < x0 || px >= x1) { if (sign < 0) i = std::max(i, c - x1); else i = std::max(i, x0 - c - 1); continue; }
+            const int y = curve(i, b, a);
+            dot(px, t - y, k);
+            dot(px, u + y, k);
+        }
+    };
+    rows(0, t, -1);
+    rows(0, u, 1);
+    columns(l, -1);
+    columns(r, 1);
+}
+
+int Draw::fill_arcs(int l, int t, int r, int u, int a, int b, const Ink &k)
+{
+    int area = 0;
+    for (int y = y0; y < y1; ++y) {
+        const int j = std::max(std::max(t - y, y - u), 0);
+        if (j > b) { if (k.invert) span(x0, x1 - 1, y, k); continue; }
+        const int x = reach(j, a, b), from = l - x, to = r + x;
+        if (k.invert) {
+            if (from > x0) span(x0, from - 1, y, k);
+            if (to < x1 - 1) span(to + 1, x1 - 1, y, k);
+        }
+        else { span(from, to, y, k); area += std::max(0, std::min(to, x1 - 1) - std::max(from, x0) + 1); }
+    }
+    return area;
+}
+
+static bool order(int &ax, int &ay, int &bx, int &by)
+{
+    if (ax > bx) std::swap(ax, bx);
+    if (ay > by) std::swap(ay, by);
+    return true;
+}
+
+int Draw::oval(int ax, int ay, int bx, int by, const Ink &k)
+{
+    order(ax, ay, bx, by);
+    if (bx < x0 || ax >= x1 || by < y0 || ay >= y1) return 2;
+    const int a = (bx - ax) / 2, b = (by - ay) / 2;
+    arcs(ax + a, ay + b, bx - a, by - b, a, b, k);
+    return even(int(5 * std::hypot(float(bx - ax + 1) / 2, float(by - ay + 1) / 2)));
+}
+
+int Draw::ovalfill(int ax, int ay, int bx, int by, const Ink &k)
+{
+    order(ax, ay, bx, by);
+    if (!k.invert && (bx < x0 || ax >= x1 || by < y0 || ay >= y1)) return 2;
+    const int a = (bx - ax) / 2, b = (by - ay) / 2;
+    const int area = fill_arcs(ax + a, ay + b, bx - a, by - b, a, b, k);
+    return k.invert ? 2048 : even(int(area / 8 + .53f * std::hypot(float(bx - ax + 1), float(by - ay + 1))));
+}
+
+int Draw::rrect(int x, int y, int w, int h, int r, const Ink &k)
+{
+    if (w <= 0 || h <= 0) return 2;
+    r = std::min(r, (std::min(w, h) - 2) / 2);
+    if (r <= 0) return rect(x, y, x + w - 1, y + h - 1, k);
+    const int a = r + 1, l = x + a, t = y + a, rr = x + w - 1 - a, u = y + h - 1 - a;
+    arcs(l, t, rr, u, a, a, k);
+    if (rr > l) { span(l, rr, y, k); span(l, rr, y + h - 1, k); }
+    for (int py = std::max(t, y0); py <= std::min(u, y1 - 1); ++py) { dot(x, py, k); dot(x + w - 1, py, k); }
+    return even((w + h) * 2 / 8 + r * 5);
+}
+
+int Draw::rrectfill(int x, int y, int w, int h, int r, const Ink &k)
+{
+    if (w <= 0 || h <= 0) return 2;
+    r = std::min(r, (std::min(w, h) - 2) / 2);
+    if (r <= 0) return rectfill(x, y, x + w - 1, y + h - 1, k);
+    const int a = r + 1;
+    const int area = fill_arcs(x + a, y + a, x + w - 1 - a, y + h - 1 - a, a, a, k);
+    return k.invert ? 2048 : even(area / 8 + r);
+}
+
+inline void Draw::sprite_dot(int x, int y, int texel)
+{
+    const uint8_t p = ram[0x5f00 + texel];
+    if (p & 0xf0) return;
+    if (!patterned) { raw(x, y, p); return; }
+    const uint8_t both = ram[0x5f60 + p];
+    if (!holed(uint16_t(ram[0x5f31] | ram[0x5f32] << 8), x, y)) raw(x, y, both & 15);
+    else if (!(ram[0x5f33] & 1)) raw(x, y, both >> 4);
+}
+
+int Draw::sspr(int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh, bool fx, bool fy)
+{
+    if (dw < 0) { dw = -dw; dx -= dw; fx = !fx; }
+    if (dh < 0) { dh = -dh; dy -= dh; fy = !fy; }
+    const int ax = std::max(dx, x0), bx = std::min(dx + dw, x1), ay = std::max(dy, y0), by = std::min(dy + dh, y1);
+    if (ax >= bx || ay >= by || !sw || !sh) return 2;
+    // Each pixel shows the source under its centre, in 16.16 steps; flips count from the far edge.
+    const int64_t ux = (int64_t(sw) << 16) / dw, uy = (int64_t(sh) << 16) / dh;
+    int column[128];
+    for (int x = ax; x < bx; ++x) {
+        const int i = int((ux * (x - dx) + ux / 2) >> 16);
+        column[x] = fx ? sx + sw - 1 - i : sx + i;
+    }
+    for (int y = ay; y < by; ++y) {
+        const int j = int((uy * (y - dy) + uy / 2) >> 16), ty = fy ? sy + sh - 1 - j : sy + j;
+        const uint8_t *row = ty & ~127 ? nullptr : sheet + ty * 64;
+        for (int x = ax; x < bx; ++x) {
+            const int tx = column[x];
+            sprite_dot(x, y, !row || tx & ~127 ? 0 : row[tx >> 1] >> (tx & 1) * 4 & 15);
+        }
+    }
+    return (bx - ax) * (by - ay) * 2;
+}
+
+int Draw::map_height() const
+{
+    const int at = ram[0x5f56];
+    return (at >= 0x80 ? (0x100 - at) << 8 : 0x2000) / map_width();
+}
+
+uint8_t &Draw::map_cell(int x, int y) const
+{
+    int at = ram[0x5f56] * 256 + y * map_width() + x;
+    if (ram[0x5f56] < 0x80) at = 0x1000 + ((at - 0x1000) & 0x1fff); // the lower half follows the upper
+    return ram[at & 0xffff];
+}
+
+int Draw::map(int cx, int cy, int sx, int sy, int cw, int ch, int layers)
+{
+    const int mw = map_width(), mh = map_height();
+    const bool zero = ram[0x5f36] & 8;
+    int cost = 0;
+    // First and last cells that touch the clip rectangle
+    const int i0 = std::max(std::max(0, -cx), (x0 - sx) >> 3), i1 = std::min(std::min(cw, mw - cx), (x1 - 1 - sx + 8) >> 3);
+    const int j0 = std::max(std::max(0, -cy), (y0 - sy) >> 3), j1 = std::min(std::min(ch, mh - cy), (y1 - 1 - sy + 8) >> 3);
+    for (int j = j0; j < j1; ++j)
+        for (int i = i0; i < i1; ++i) {
+            const int n = map_cell(cx + i, cy + j);
+            if ((!n && !zero) || (layers && !(ram[0x3000 + n] & layers))) continue;
+            const int dx = sx + i * 8, dy = sy + j * 8;
+            const int ax = std::max(dx, x0), bx = std::min(dx + 8, x1), ay = std::max(dy, y0), by = std::min(dy + 8, y1);
+            if (ax >= bx || ay >= by) continue;
+            for (int y = ay; y < by; ++y) {
+                const uint8_t *row = sheet + ((n >> 4) * 8 + y - dy) * 64 + (n & 15) * 4;
+                for (int x = ax; x < bx; ++x) sprite_dot(x, y, row[(x - dx) >> 1] >> ((x - dx) & 1) * 4 & 15);
+            }
+            cost += (bx - ax) * (by - ay) * 2;
+        }
+    return std::max(cost, 2);
+}
+
+int Draw::tline(int ax, int ay, int bx, int by, int32_t mx, int32_t my, int32_t mdx, int32_t mdy, int layers)
+{
+    const bool flat = std::abs(bx - ax) >= std::abs(by - ay);
+    const int step = flat ? (ax <= bx ? 1 : -1) : (ay <= by ? 1 : -1);
+    const int from = flat ? ax : ay, to = flat ? bx : by, lo = flat ? x0 : y0, hi = (flat ? x1 : y1) - 1;
+    const int64_t rise = flat ? by - ay : bx - ax, base = flat ? ay : ax;
+    const Slope b_at(from, to, base, rise, flat);
+    if (lo > hi || (from < lo && to < lo) || (from > hi && to > hi)) return 2;
+    const int first = std::min(std::max(from, lo), hi), last = std::min(std::max(to, lo), hi);
+    const int mw = map_width(), mh = map_height();
+    const bool zero = ram[0x5f36] & 8;
+    const uint32_t loopx = uint32_t(ram[0x5f38] ? ram[0x5f38] : 256) << 16, loopy = uint32_t(ram[0x5f39] ? ram[0x5f39] : 256) << 16;
+    uint32_t u = uint32_t(mx) + uint32_t(mdx) * uint32_t(std::abs(first - from));
+    uint32_t v = uint32_t(my) + uint32_t(mdy) * uint32_t(std::abs(first - from));
+    int n = 0;
+    for (int a = first; ; a += step, u += uint32_t(mdx), v += uint32_t(mdy)) {
+        const int b = b_at(a);
+        const int x = flat ? a : b, y = flat ? b : a;
+        if (x >= x0 && x < x1 && y >= y0 && y < y1) {
+            ++n;
+            const uint32_t uu = u % loopx, vv = v % loopy;
+            const int cx = int(uu >> 16) + ram[0x5f3a], cy = int(vv >> 16) + ram[0x5f3b];
+            const int s = cx < mw && cy < mh ? map_cell(cx, cy) : 0;
+            if ((s || zero) && (!layers || ram[0x3000 + s] & layers))
+                sprite_dot(x, y, sheet_get((s & 15) * 8 + int(uu >> 13 & 7), (s >> 4) * 8 + int(vv >> 13 & 7)));
+        }
+        if (a == last) break;
+    }
+    return std::max(2, n * 4);
+}
+
+} // namespace yap8c
