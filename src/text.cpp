@@ -53,7 +53,8 @@ struct Printer {
     {
         const int sx = st.wide ? 2 : 1, sy = st.tall ? 2 : 1;
         if (!placed && !(d.ram[0x5f36] & 0x40)) scroll(y + h * sy - 128);
-        const int bx = x - d.camx + ox, by = y - d.camy + oy + dy;
+        // Unlike shapes, text whose position has wrapped round is not brought back by the camera.
+        const int bx = x + int16_t(-d.camx) + ox, by = y + int16_t(-d.camy) + oy + dy;
         auto on = [&](int i, int j) { return i >= 0 && j >= 0 && i < gw && j < gh && bits[j] >> i & 1; };
         const int from = pad ? -1 : 0;
         if (outline)

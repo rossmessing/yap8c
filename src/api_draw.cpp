@@ -29,14 +29,14 @@ static int g_pset(lua_State *L)
 {
     Draw d(ram());
     const Ink k = ink(L, d, 3);
-    d.dot(integer(L, 1) - d.camx, integer(L, 2) - d.camy, k);
+    d.dot(d.across(integer(L, 1)), d.down(integer(L, 2)), k);
     return 0;
 }
 
 static int g_pget(lua_State *L)
 {
     const Draw d(ram());
-    const int x = integer(L, 1) - d.camx, y = integer(L, 2) - d.camy;
+    const int x = d.across(integer(L, 1)), y = d.down(integer(L, 2));
     const bool in = !((x | y) & ~127);
     lua_pushinteger(L, in ? d.screen[y * 64 + x / 2] >> (x & 1) * 4 & 15 : ram()[0x5f36] & 0x10 ? ram()[0x5f5b] : 0);
     return 1;
@@ -46,7 +46,7 @@ template<int (Draw::*SHAPE)(int, int, int, int, const Ink &)> static int g_box(l
 {
     Draw d(ram());
     const Ink k = ink(L, d, 5);
-    charge(L, (d.*SHAPE)(integer(L, 1) - d.camx, integer(L, 2) - d.camy, integer(L, 3) - d.camx, integer(L, 4) - d.camy, k));
+    charge(L, (d.*SHAPE)(d.across(integer(L, 1)), d.down(integer(L, 2)), d.across(integer(L, 3)), d.down(integer(L, 4)), k));
     return 0;
 }
 
@@ -54,7 +54,7 @@ template<int (Draw::*SHAPE)(int, int, int, int, int, const Ink &)> static int g_
 {
     Draw d(ram());
     const Ink k = ink(L, d, 6);
-    charge(L, (d.*SHAPE)(integer(L, 1) - d.camx, integer(L, 2) - d.camy, integer(L, 3), integer(L, 4), integer(L, 5), k));
+    charge(L, (d.*SHAPE)(d.across(integer(L, 1)), d.down(integer(L, 2)), integer(L, 3), integer(L, 4), integer(L, 5), k));
     return 0;
 }
 
@@ -62,7 +62,7 @@ template<int (Draw::*SHAPE)(int, int, int, const Ink &)> static int g_round(lua_
 {
     Draw d(ram());
     const Ink k = ink(L, d, 4);
-    charge(L, (d.*SHAPE)(integer(L, 1) - d.camx, integer(L, 2) - d.camy, integer(L, 3, 4), k));
+    charge(L, (d.*SHAPE)(d.across(integer(L, 1)), d.down(integer(L, 2)), integer(L, 3, 4), k));
     return 0;
 }
 
@@ -95,7 +95,7 @@ static int g_line(lua_State *L)
     }
     put(0x5f3c, bx);
     put(0x5f3e, by);
-    charge(L, d.line(ax - d.camx, ay - d.camy, bx - d.camx, by - d.camy, k));
+    charge(L, d.line(d.across(ax), d.down(ay), d.across(bx), d.down(by), k));
     return 0;
 }
 
@@ -110,7 +110,7 @@ static int g_spr(lua_State *L)
     w = std::min(w, 128 - sx); // trimmed to the sheet before any flip
     h = std::min(h, 128 - sy);
     if (w <= 0 || h <= 0 || sy < 0) { charge(L, 2); return 0; }
-    charge(L, d.sspr(sx, sy, w, h, integer(L, 2) - d.camx, integer(L, 3) - d.camy, w, h,
+    charge(L, d.sspr(sx, sy, w, h, d.across(integer(L, 2)), d.down(integer(L, 3)), w, h,
                      lua_toboolean(L, 6), lua_toboolean(L, 7)));
     return 0;
 }
@@ -119,7 +119,7 @@ static int g_sspr(lua_State *L)
 {
     Draw d(ram());
     const int sw = integer(L, 3), sh = integer(L, 4);
-    charge(L, d.sspr(integer(L, 1), integer(L, 2), sw, sh, integer(L, 5) - d.camx, integer(L, 6) - d.camy,
+    charge(L, d.sspr(integer(L, 1), integer(L, 2), sw, sh, d.across(integer(L, 5)), d.down(integer(L, 6)),
                      integer(L, 7, sw), integer(L, 8, sh), lua_toboolean(L, 9), lua_toboolean(L, 10)));
     return 0;
 }
@@ -129,7 +129,7 @@ static int g_map(lua_State *L)
     Draw d(ram());
     const bool sized = given(L, 5) || given(L, 6);
     const int tall = ram()[0x5f56] >= 0x80 ? d.map_height() : d.map_height() / 2;
-    charge(L, d.map(integer(L, 1), integer(L, 2), integer(L, 3) - d.camx, integer(L, 4) - d.camy,
+    charge(L, d.map(integer(L, 1), integer(L, 2), d.across(integer(L, 3)), d.down(integer(L, 4)),
                     sized ? integer(L, 5) : d.map_width(), sized ? integer(L, 6) : tall, integer(L, 7)));
     return 0;
 }
@@ -137,7 +137,7 @@ static int g_map(lua_State *L)
 static int g_tline(lua_State *L)
 {
     Draw d(ram());
-    charge(L, d.tline(integer(L, 1) - d.camx, integer(L, 2) - d.camy, integer(L, 3) - d.camx, integer(L, 4) - d.camy,
+    charge(L, d.tline(d.across(integer(L, 1)), d.down(integer(L, 2)), d.across(integer(L, 3)), d.down(integer(L, 4)),
                       bits(L, 5), bits(L, 6), given(L, 7) ? bits(L, 7) : 0x2000, bits(L, 8), integer(L, 9)));
     return 0;
 }

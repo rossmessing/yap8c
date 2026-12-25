@@ -14,6 +14,9 @@ struct Ink { uint8_t on, off; uint16_t pattern; bool clear, invert; }; // off: c
 struct Draw {
     uint8_t *ram, *screen, *sheet;
     int camx, camy, x0, y0, x1, y1;    // clip, x1 and y1 exclusive
+    // Where a position lands on the screen. Numbers wrap round at 32768, as in PICO-8.
+    int across(int x) const { return int16_t(x - camx); }
+    int down(int y) const { return int16_t(y - camy); }
     uint8_t write, read;               // bit plane masks
     bool masked, patterned;            // patterned: the fill pattern applies to sprites
 
