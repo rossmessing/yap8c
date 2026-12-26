@@ -58,6 +58,15 @@ int main()
         hold(2, 0);
         expect("pressed after run()", hold(10, 32), "48");
     }
+    // A cart saved as a picture, which the game asks for without ".png"
+    {
+        auto m = std::make_unique<Machine>();
+        std::string asked;
+        m->read = [&](const std::string &name, std::string &) { asked += name + " "; return false; };
+        Cart out;
+        m->fetch("a.p8", out);
+        expect("names tried", asked, "a.p8 a.p8.p8 a.p8.p8.png a.p8.png ");
+    }
     expect("comment in a comment", left("--[[ a\n[[ b ]]) c\n--]]\npoke(0x4300,7)"), "7");
     expect("comments apart", left("--[[ a [[ b ]]\npoke(0x4300,7)\n--]]"), "7");
     expect("another error", left("--[[ a\n[[ b ]]) c\n--]]\npoke(0x4300,7"), "cart:2: unexpected symbol near ')'");

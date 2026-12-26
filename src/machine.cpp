@@ -216,7 +216,7 @@ bool Machine::fetch(const std::string &name, Cart &out)
     const bool site = !name.empty() && name[0] == '#';
     const std::string plain = name.substr(site);
     auto look = [&](const std::string &file) { return read && read(file, data) && parse_cart(data, file, read, out, why); };
-    for (const char *ending : {"", ".p8", ".p8.png"})
+    for (const char *ending : {"", ".p8", ".p8.png", ".png"}) // load("a.p8") finds a.p8.png too
         if (look(plain + ending)) return true;
     for (int version = 99; site && version >= 0; --version)
         if (look(plain + "-" + std::to_string(version) + ".p8.png")) return true;
