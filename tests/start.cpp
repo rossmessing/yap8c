@@ -1,0 +1,68 @@
+// yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
+// The start button and the picture between two carts, as measured in PICO-8 0.2.7.
+#include "machine.h"
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
+using namespace yap8c;
+static int s_bad;
+static void expect(const char *what, const std::string &got, const std::string &want)
+{
+    if (got == want) return;
+    ++s_bad;
+    std::printf("%s: got \"%s\", want \"%s\"\n", what, got.c_str(), want.c_str());
+}
+
+// Plays a cart that counts its frames in 0x4300 and puts each frame that saw start in a list at 0x4310.
+// Answers "frames seen; menu opened after frame", with start down from tick 40 for `ticks`.
+static std::string play(const std::string &update, const std::string &draw, int ticks, bool sixty = false)
+{
+    auto m = std::make_unique<Machine>();
+    m->load("n=0 k=0x4310\nfunction see() if btn(6) then poke(k,n) k+=1 end end\nfunction _update" + std::string(sixty ? "60" : "") +
+            "() n+=1 poke(0x4300,n) see() " + update + " end\nfunction _draw() " + draw + " end\n");
+    int opened = 0, first = 0;
+    for (int i = 0; i < 160 && !opened; ++i) {
+        m->press(0, i >= 40 && i < 40 + ticks ? 64 : 0);
+        m->tick();
+        if (!first && m->core().ram[0x4310]) first = m->core().ram[0x4310];
+        if (m->core().paused) opened = m->core().ram[0x4300];
+    }
+    std::string s;
+    for (int a = 0x4310; m->core().ram[a]; ++a) s += "+" + std::to_string(m->core().ram[a] - first);
+    return s + (opened ? " menu +" + std::to_string(opened - first) : " no menu");
+}
+
+int main()
+{
+    expect("menu", play("", "", 3), "+0 menu +0");
+    expect("kept away before", play("poke(0x5f30,1)", "", 3), "+0 no menu");
+    expect("kept away in the same update", play("if btn(6) then poke(0x5f30,1) end", "", 3), "+0 no menu");
+    expect("kept away in _draw", play("", "if btn(6) then poke(0x5f30,1) end", 3), "+0 no menu");
+    expect("a third of a second", play("poke(0x5f30,1)", "", 18), "+0 no menu");
+    expect("held", play("poke(0x5f30,1)", "", 100), "+0 menu +14");
+    expect("held at 60", play("poke(0x5f30,1)", "", 100, true), "+0 menu +29");
+
+    // The picture of one cart, colours and all, stays until the next cart has a frame of its own.
+    auto m = std::make_unique<Machine>();
+    const std::string work = "for j=1,25 do for i=1,30000 do end end ";
+    m->read = [&](const std::string &name, std::string &out) {
+        if (name != "b.p8") return false;
+        out = "pico-8 cartridge // http://www.pico-8.com\nversion 42\n__lua__\n" + work + "rectfill(0,0,9,9,7) " + work + "flip() " + work + "\nfunction _draw() cls(1) end\n";
+        return true;
+    };
+    m->load("function _update() n=(n or 0)+1 if n==9 then load(\"b.p8\") end end\nfunction _draw() cls(3) pal(3,8,1) end");
+    std::vector<uint16_t> p(128 * 128);
+    std::string seen;
+    uint32_t last = 0x10000;
+    for (int i = 0; i < 400; ++i) {
+        m->tick();
+        m->video(p.data(), 128);
+        const uint32_t now = p[5 * 128 + 5];
+        if (now != last) { char s[8]; std::snprintf(s, sizeof s, "%04x ", now); seen += s; }
+        last = now;
+    }
+    expect("between carts", seen, "f809 ff9d 194a ");
+    if (!s_bad) std::printf("start button and cart change: all as in PICO-8\n");
+    return s_bad;
+}

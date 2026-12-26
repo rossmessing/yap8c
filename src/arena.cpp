@@ -1,5 +1,6 @@
 // yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
 #include "arena.h"
+#include "luaconf.h"
 #include <cstring>
 
 namespace yap8c {
@@ -24,6 +25,7 @@ void Arena::init(size_t header, size_t size)
 {
     high = uint32_t((header + 15) & ~size_t(15));
     limit = uint32_t(size);
+    runs = 0;
     std::memset(free, 0, sizeof(free));
 }
 
@@ -37,10 +39,89 @@ void *Arena::alloc(size_t n)
         std::memcpy(&free[c], p, sizeof(uint32_t));
         return p;
     }
-    if (rounded > limit - high) return nullptr; // Lua then collects and retries
-    char *p = base() + high;
-    high += uint32_t(rounded);
-    return p;
+    if (rounded <= limit - high) {
+        char *p = base() + high;
+        high += uint32_t(rounded);
+        return p;
+    }
+    if (void *p = reuse(c, rounded)) return p;
+    tidy();
+    if (rounded <= limit - high) return alloc(n);
+    return reuse(c, rounded); // when this fails too, Lua collects and tries again
+}
+
+struct Run { uint32_t next, size; };
+
+// Cuts a piece from something larger.
+void *Arena::reuse(int c, size_t size)
+{
+    auto keep = [&](uint32_t at, size_t left) { // 16 to 512 bytes
+        std::memcpy(base() + at, &free[left / 16 - 1], sizeof(uint32_t));
+        free[left / 16 - 1] = at;
+    };
+    uint32_t before = 0;
+    for (uint32_t at = runs; at;) {
+        Run r;
+        std::memcpy(&r, base() + at, sizeof(r));
+        if (r.size < size) { before = at; at = r.next; continue; }
+        const uint32_t left = uint32_t(r.size - size), rest = uint32_t(at + size);
+        uint32_t next = r.next;
+        if (left > 512) {
+            const Run cut = {r.next, left};
+            std::memcpy(base() + rest, &cut, sizeof(cut));
+            next = rest;
+        }
+        else if (left) keep(rest, left);
+        std::memcpy(before ? base() + before : reinterpret_cast<char *>(&runs), &next, sizeof(next));
+        return base() + at;
+    }
+    for (int k = c + 1; k < 32; ++k) {
+        const uint32_t at = free[k];
+        if (!at) continue;
+        std::memcpy(&free[k], base() + at, sizeof(uint32_t));
+        keep(uint32_t(at + size), size_t(k + 1) * 16 - size);
+        return base() + at;
+    }
+    return nullptr;
+}
+
+void Arena::tidy()
+{
+    static thread_local uint8_t is_free[YAP8C_ARENA_SIZE / 16];
+    std::memset(is_free, 0, sizeof(is_free));
+    uint32_t next;
+    for (int c = 0; c < int(CLASSES); ++c) {
+        const size_t size = c < 32 ? size_t(c + 1) * 16 : size_t((c - 32) % 4 + 5) << ((c - 32) / 4 + 7);
+        for (uint32_t at = free[c]; at; at = next) {
+            std::memcpy(&next, base() + at, sizeof(next));
+            std::memset(is_free + at / 16, 1, size / 16);
+        }
+        free[c] = 0;
+    }
+    for (uint32_t at = runs; at;) {
+        Run r;
+        std::memcpy(&r, base() + at, sizeof(r));
+        std::memset(is_free + at / 16, 1, r.size / 16);
+        at = r.next;
+    }
+    runs = 0;
+    while (is_free[high / 16 - 1]) high -= 16; // nothing before the first piece is ever free
+    uint32_t last = 0;
+    for (uint32_t i = 0, end = high / 16; i < end;) {
+        if (!is_free[i]) { ++i; continue; }
+        const uint32_t from = i;
+        while (i < end && is_free[i]) ++i;
+        const uint32_t at = from * 16, size = (i - from) * 16;
+        if (size <= 512) {
+            std::memcpy(base() + at, &free[size / 16 - 1], sizeof(uint32_t));
+            free[size / 16 - 1] = at;
+            continue;
+        }
+        const Run r = {0, size};
+        std::memcpy(base() + at, &r, sizeof(r));
+        std::memcpy(last ? base() + last : reinterpret_cast<char *>(&runs), &at, sizeof(at));
+        last = at;
+    }
 }
 
 void Arena::release(void *p, size_t n)

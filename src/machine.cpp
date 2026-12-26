@@ -49,7 +49,7 @@ struct Header {
 static uint32_t layout()
 {
     // The first number is a revision: raise it when saved tables or fields change their meaning.
-    const uint32_t sizes[] = {2, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
+    const uint32_t sizes[] = {4, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
                               sizeof(TValue), sizeof(Node), sizeof(Proto), sizeof(CallInfo), OP_EXTRAARG};
     uint32_t h = 2166136261u;
     for (uint32_t v : sizes) h = (h ^ v) * 16777619u;
@@ -94,6 +94,8 @@ void Machine::boot()
     m_core->finished = 1;
     lua_State *L = m_core->L = lua_newstate(Arena::lua, m_core);
     if (!L) throw std::bad_alloc();
+    lua_gc(L, LUA_GCSETPAUSE, 125); // PICO-8 also cleans up when memory use has grown by a quarter
+    lua_gc(L, LUA_GCSETSTEPMUL, 400);
     Running scope(this);
     open_api(L);
     if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=yap8c") || lua_pcall(L, 0, 0, 0)) throw std::bad_alloc();
@@ -129,6 +131,7 @@ bool Machine::load(const Cart &cart, const std::string &param, const std::string
     boot();
     c.boost = boost;
     std::memcpy(c.input, input, 8);
+    c.menu_was = input[0]; // still down is not a new press
     std::memcpy(c.rom, cart.rom, Cart::DATA);
     std::memcpy(c.ram, cart.rom, Cart::DATA);
     if (seed) seed_random(c, seed = seed * 1664525u + 1013904223u);
@@ -185,9 +188,10 @@ void Machine::sample(bool clock)
 {
     Core &c = *m_core;
     if (clock) c.time60 += c.fps == 60 ? 1 : 2;
+    if (c.pending[0] & 64) c.menu_due = 1;
     for (int p = 0; p < 8; ++p) {
         c.buttons[p] = c.pending[p];
-        c.pending[p] = c.input[p];
+        c.pending[p] = c.input[p] & 0xbf;
         c.ram[0x5f4c + p] = c.buttons[p];
         for (int b = 0; b < 8; ++b) c.held[p][b] = c.buttons[p] >> b & 1 ? c.held[p][b] + 1 : 0;
     }
@@ -231,9 +235,13 @@ void Machine::change_cart()
     if (c.saving) std::memcpy(saves[c.saving - 1].data, c.ram + 0x5e00, 256); // what it saved in its last moments
     if (what == STOP) { present(); c.finished = 1; return; }
     // The next cart finds all other memory as this one left it. Some games pass things on that way.
-    const std::vector<uint8_t> was(c.ram, c.ram + 0x10000);
+    // The picture stays as well, colours and all, until the next cart has one.
+    const std::vector<uint8_t> was(c.ram, c.ram + 0x10000), shown(c.shown, c.shown + sizeof c.shown), regs(c.shown_regs, c.shown_regs + sizeof c.shown_regs);
     auto go = [&](const Cart &to, const std::string &from) {
         if (!load(to, param, from)) return;
+        std::copy(shown.begin(), shown.end(), c.shown);
+        std::copy(regs.begin(), regs.end(), c.shown_regs);
+        c.holding = 1;
         std::copy(was.begin() + Cart::DATA, was.begin() + 0x5f00, c.ram + Cart::DATA);
         std::copy(was.begin() + 0x5f80, was.end(), c.ram + 0x5f80);
     };
@@ -270,15 +278,17 @@ void Machine::listen()
 void Machine::run()
 {
     Core &c = *m_core;
-    for (int p = 0; p < 8; ++p) c.pending[p] |= c.input[p];
+    // The cart sees start for one update, however long it is down. The menu opens when that frame
+    // is done, unless the cart wants the press for itself. Half a second always opens it.
+    for (int p = 0; p < 8; ++p) c.pending[p] |= c.input[p] & 0xbf;
     const uint8_t menu = c.input[0];
     const bool start = menu & 64 && !(c.menu_was & 64);
-    if (c.paused) { run_menu(); c.menu_was = menu; return; }
+    if (c.paused) { run_menu(); c.menu_was = menu; c.menu_held = 0; return; }
     c.menu_was = menu;
-    if (start) {
-        if (c.ram[0x5f30] & 1) c.ram[0x5f30] = 0; // the cart wants this press for itself
-        else { c.paused = 1; c.cursor = 0; return; }
-    }
+    if (start) { c.pending[0] |= 64; c.menu_held = 0; }
+    if (start || (menu & 64 && c.menu_held)) ++c.menu_held;
+    else c.menu_held = 0;
+    if ((start && c.finished) || c.menu_held > 30) { open_menu(); return; }
     if (c.finished) return;
     if (c.wait) { --c.wait; return; }
 
@@ -304,7 +314,7 @@ void Machine::run()
     const int status = lua_resume(c.cart, nullptr, !resumed && lua_status(c.cart) == LUA_OK ? 3 : 0);
     if (status == LUA_YIELD && g->preempting) {
         // ... and the picture so far is shown, such as a title and a progress bar while a map is made.
-        if (!c.stepped && !(c.spent & 1)) present();
+        if (!c.stepped && !(c.spent & 1) && !c.holding) present();
         if (!resumed) c.wait = c.spent - 1; // the budget just spent covered these host frames
         return;
     }
@@ -312,6 +322,12 @@ void Machine::run()
     if (!resumed && c.fps == 60 && c.spent > c.steps) c.spent = c.steps; // the first frame finds out how long it is
     if (status == LUA_YIELD) {
         if (c.request > FLIPPED) { change_cart(); return; }
+        if (c.menu_due) {
+            c.menu_due = 0;
+            if (c.ram[0x5f30] & 1) c.ram[0x5f30] = 0;
+            else open_menu();
+        }
+        c.holding = 0;
         if (c.request == FLIPPED) sample(!c.stepped); // inside _update and _draw the clock stands still
         c.request = NOTHING;
         ++c.frames;
@@ -333,6 +349,13 @@ static int menu_rows(const Core &c, int *rows)
     for (int i = 1; i <= 5; ++i) if (c.menu[i][0]) rows[n++] = i;
     rows[n++] = 6;
     return n;
+}
+
+void Machine::open_menu()
+{
+    Core &c = *m_core;
+    c.paused = 1;
+    c.cursor = c.menu_due = c.menu_held = 0;
 }
 
 void Machine::run_menu()

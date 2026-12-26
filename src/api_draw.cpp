@@ -580,8 +580,9 @@ static int s_stat(lua_State *L)
         return 1;
     }
     switch (n) {
-    // Kilobytes. Values here are twice the size of PICO-8's.
-    case 0: push_bits(L, int32_t(uint32_t(gettotalbytes(G(L))) << 5)); break;
+    // Kilobytes, of which PICO-8 allows 2048. Values here are twice the size of PICO-8's.
+    case 0: lua_gc(L, LUA_GCCOLLECT, 0); [[fallthrough]];
+    case 99: push_bits(L, int32_t(uint32_t(gettotalbytes(G(L))) << 5)); break;
     case 1: push_bits(L, int32_t((uint64_t(G(L)->cpu) << 16) / budget)); break;
     case 5: lua_pushinteger(L, 43); break;
     case 6: lua_pushstring(L, c.param); break;

@@ -31,6 +31,8 @@ struct Core {
     uint32_t request;     // what the cart asked the machine to do
     uint32_t saving;      // 1 + save slot, once cartdata() was called
     uint32_t paused, cursor, menu_was;
+    uint32_t menu_due, menu_held; // the cart is seeing a start press; ticks start has been down
+    uint32_t holding;     // the picture stays that of the cart before, until this one shows its own
     uint32_t held[8][8];  // updates each button has been down
     uint8_t input[8], pending[8], buttons[8]; // now, since last update, seen by the cart
     int32_t mouse_x, mouse_y, mouse_buttons, mouse_wheel;
@@ -93,6 +95,7 @@ private:
     void present();
     void run();
     void listen();
+    void open_menu();
     void run_menu();
     void fail(const std::string &message);
     void change_cart();

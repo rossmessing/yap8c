@@ -2,7 +2,8 @@
 ** Stands in for a few SDL calls (LD_PRELOAD) to record what the user's own PICO-8 shows,
 ** without a screen or sound, and without waiting: SDL's clock is replaced by a counted one.
 ** It changes nothing in the program itself. Same output as watch.cpp.
-** WATCH_OUT: file. WATCH_SECONDS: how long to play (20). */
+** WATCH_OUT: file. WATCH_SECONDS: how long to play (20).
+** WATCH_KEYS: keys to press, as START-END:KEY in seconds, such as "3-3.5:p,5-5.1:x". */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <stdint.h>
@@ -51,8 +52,49 @@ int SDL_UpdateTexture(void *t, const void *q, const void *px, int pitch)
         }
     if (!any || memcmp(pic, last, sizeof pic)) { memcpy(last, pic, sizeof pic); any = 1; fwrite(pic, 1, sizeof pic, out); }
     ++shown;
-    if (now_ms >= 1000 + 1000 * (getenv("WATCH_SECONDS") ? atof(getenv("WATCH_SECONDS")) : 20)) { fclose(out); fprintf(stderr, "watch: done, %d updates\n", shown); _exit(0); }
+    if (now_ms >= 1000 + 1000 * (getenv("WATCH_SECONDS") ? atof(getenv("WATCH_SECONDS")) : 20)) { fclose(out); fprintf(stderr, "watch: done, %d updates\n", shown); fflush(NULL); _exit(0); }
     return 0;
 }
 void SDL_RenderPresent(void *r) { (void)r; }
 void SDL_GL_SwapWindow(void *w) { (void)w; }
+
+/* ---- pressed keys ---- */
+typedef struct { uint32_t type, timestamp, window; uint8_t state, repeat, pad[2]; int32_t scancode, sym; uint16_t mod; uint32_t unused; } Key;
+static uint8_t keys[512];
+static struct { double from, to; int code, sym, down; } plan[64];
+static int plans = -1;
+static void read_plan(void)
+{
+    const char *s = getenv("WATCH_KEYS");
+    plans = 0;
+    while (s && *s && plans < 64) {
+        double a, b; char k; int n = 0;
+        if (sscanf(s, "%lf-%lf:%c%n", &a, &b, &k, &n) != 3) break;
+        plan[plans].from = a; plan[plans].to = b;
+        /* < > ^ v are the arrow keys */
+        plan[plans].code = k == '>' ? 79 : k == '<' ? 80 : k == 'V' ? 81 : k == '^' ? 82 : k - 'a' + 4;
+        plan[plans].sym = k == '>' || k == '<' || k == 'V' || k == '^' ? plan[plans].code | 1 << 30 : k;
+        ++plans; s += n; if (*s == ',') ++s;
+    }
+}
+int SDL_PollEvent(void *e)
+{
+    static int (*real)(void *);
+    int i;
+    const double at = (now_ms - 1000) / 1000;
+    if (plans < 0) read_plan();
+    for (i = 0; e && i < plans; ++i) {
+        const int want = at >= plan[i].from && at < plan[i].to;
+        if (want != plan[i].down) {
+            Key k; memset(&k, 0, sizeof k);
+            plan[i].down = want; keys[plan[i].code] = (uint8_t)want;
+            k.type = want ? 0x300 : 0x301; k.timestamp = (uint32_t)now_ms; k.window = 1; k.state = (uint8_t)want; k.scancode = plan[i].code; k.sym = plan[i].sym;
+            fprintf(stderr, "watch: %.3f key %d %s\n", at, k.scancode, want ? "down" : "up");
+            memset(e, 0, 56); memcpy(e, &k, sizeof k);
+            return 1;
+        }
+    }
+    if (!real) real = (int (*)(void *))dlsym(RTLD_NEXT, "SDL_PollEvent");
+    return real ? real(e) : 0;
+}
+const uint8_t *SDL_GetKeyboardState(int *n) { if (n) *n = 512; return keys; }
