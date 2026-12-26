@@ -49,7 +49,7 @@ struct Header {
 static uint32_t layout()
 {
     // The first number is a revision: raise it when saved tables or fields change their meaning.
-    const uint32_t sizes[] = {4, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
+    const uint32_t sizes[] = {5, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
                               sizeof(TValue), sizeof(Node), sizeof(Proto), sizeof(CallInfo), OP_EXTRAARG};
     uint32_t h = 2166136261u;
     for (uint32_t v : sizes) h = (h ^ v) * 16777619u;
@@ -123,13 +123,14 @@ bool Machine::load(const std::string &source)
 bool Machine::load(const Cart &cart, const std::string &param, const std::string &crumb)
 {
     Core &c = *m_core;
-    const uint32_t boost = c.boost;
+    const uint32_t boost = c.boost, spread = c.spread;
     uint8_t input[8];
     std::memcpy(input, c.input, 8);
     if (&cart != &m_cart) m_cart = cart;
     error.clear();
     boot();
     c.boost = boost;
+    c.spread = spread;
     std::memcpy(c.input, input, 8);
     c.menu_was = input[0]; // still down is not a new press
     std::memcpy(c.rom, cart.rom, Cart::DATA);
@@ -293,10 +294,14 @@ void Machine::run()
     if (c.wait) { --c.wait; return; }
 
     global_State *g = G(c.L);
-    const bool resumed = g->preempting;
+    const bool resumed = g->preempting, over = resumed && c.used == c.paid; // over: past its budget
     const uint32_t slice = CYCLES_PER_SECOND / 60 * c.boost;
     if (g->cpu > 0xc0000000u) { g->cpu -= 0x80000000u; g->cpulimit -= 0x80000000u; c.mark -= 0x80000000u; }
-    if (resumed) {
+    if (resumed && !over) {
+        ++c.used;
+        g->cpulimit = slice * c.used;
+    }
+    else if (over) {
         ++c.dropped;
         ++c.spent;
         g->cpulimit += slice;
@@ -305,7 +310,12 @@ void Machine::run()
     }
     else {
         c.spent = (c.fps == 60 ? 1 : 2) * c.steps;
-        g->cpulimit = budget() * c.steps;
+        // Normally at once. Spread out, the picture and the clock keep the same pace, but a heavy
+        // frame's picture comes a little later, and no host frame has more than its share to do.
+        c.used = 1;
+        const bool spread = c.spread && c.frames; // the first frame finds out how long frames are
+        c.paid = spread ? c.spent : 1;
+        g->cpulimit = spread ? slice : budget() * c.steps;
         g->cpu = 0;
     }
     g->preempting = 0;
@@ -313,13 +323,14 @@ void Machine::run()
     Running scope(this);
     const int status = lua_resume(c.cart, nullptr, !resumed && lua_status(c.cart) == LUA_OK ? 3 : 0);
     if (status == LUA_YIELD && g->preempting) {
+        if (c.used < c.paid) return;
         // ... and the picture so far is shown, such as a title and a progress bar while a map is made.
         if (!c.stepped && !(c.spent & 1) && !c.holding) present();
-        if (!resumed) c.wait = c.spent - 1; // the budget just spent covered these host frames
+        if (!over) c.wait = c.spent - c.used; // the budget just spent covered these host frames
         return;
     }
     c.load = g->cpu;
-    if (!resumed && c.fps == 60 && c.spent > c.steps) c.spent = c.steps; // the first frame finds out how long it is
+    if (!over && c.fps == 60 && c.spent > c.steps) c.spent = c.steps; // the first frame finds out how long it is
     if (status == LUA_YIELD) {
         if (c.request > FLIPPED) { change_cart(); return; }
         if (c.menu_due) {
@@ -332,7 +343,7 @@ void Machine::run()
         c.request = NOTHING;
         ++c.frames;
         present();
-        if (!resumed) c.wait = c.spent - 1;
+        if (!over) c.wait = c.spent > c.used ? c.spent - c.used : 0;
         else if (c.fps == 30 && c.spent & 1) c.wait = 1;
     }
     else if (status == LUA_OK) { present(); c.finished = 1; }

@@ -24,6 +24,8 @@ struct Core {
     uint32_t fps;         // 30 or 60
     uint32_t load;        // cycles used by the last presented frame
     uint32_t boost;       // 1 is real speed. More gives slow carts extra CPU.
+    uint32_t spread;      // 1: do a frame's work bit by bit, for slow devices
+    uint32_t used, paid;  // host frames worked for this frame, and how many its budget covers
     uint32_t steps;       // updates in this frame: 2 when the last one ran over
     uint32_t stepped, flips, heavy, again;     // updates done so far in this frame
     uint32_t mark;        // cycle count when the latest update began
@@ -58,6 +60,7 @@ public:
 
     bool load(const std::string &lua_source); // code only
     bool load(const Cart &cart, const std::string &param = "", const std::string &crumb = "");
+    void set_spread(bool on) { m_core->spread = on; }
     void tick();                              // one 60 Hz host frame, then see video() and core().heard
 
     size_t state_size() const;                // bytes save() needs right now

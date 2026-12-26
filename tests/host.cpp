@@ -22,6 +22,10 @@ static bool env(unsigned cmd, void *data)
 {
     if (cmd == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT) return *static_cast<retro_pixel_format *>(data) == RETRO_PIXEL_FORMAT_RGB565;
     if (cmd == RETRO_ENVIRONMENT_GET_LOG_INTERFACE) { static_cast<retro_log_callback *>(data)->log = log_line; return true; }
+    if (cmd == RETRO_ENVIRONMENT_GET_VARIABLE && std::getenv("SPREAD")) {
+        retro_variable *v = static_cast<retro_variable *>(data);
+        if (!std::strcmp(v->key, "yap8c_spread")) { v->value = "On"; return true; }
+    }
     return cmd == RETRO_ENVIRONMENT_SET_MESSAGE || cmd == RETRO_ENVIRONMENT_SET_VARIABLES;
 }
 static void video(const void *p, unsigned w, unsigned h, size_t pitch)

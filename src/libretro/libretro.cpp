@@ -22,6 +22,7 @@ static std::unique_ptr<Machine> s_machine;
 static std::unique_ptr<Cart> s_cart;
 static uint16_t s_screen[128 * 128];
 static uint32_t s_boost = 1;
+static bool s_spread;
 static bool s_masks;
 static size_t s_state_size;
 
@@ -45,7 +46,9 @@ static void read_options()
         if (!std::strncmp(v.value, "2x", 2)) s_boost = 2;
         else if (!std::strncmp(v.value, "4x", 2)) s_boost = 4;
     }
-    if (s_machine) s_machine->set_boost(s_boost);
+    v = {"yap8c_spread", nullptr};
+    s_spread = s_env(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value && !std::strcmp(v.value, "On");
+    if (s_machine) { s_machine->set_boost(s_boost); s_machine->set_spread(s_spread); }
 }
 
 extern "C" {
@@ -55,6 +58,7 @@ void retro_set_environment(retro_environment_t env)
     s_env = env;
     static const retro_variable options[] = {
         {"yap8c_cpu", "CPU speed; Accurate|2x (less slowdown)|4x (no slowdown)"},
+        {"yap8c_spread", "Spread out heavy frames (for slow devices); Off|On"},
         {nullptr, nullptr},
     };
     env(RETRO_ENVIRONMENT_SET_VARIABLES, const_cast<retro_variable *>(options));
@@ -152,6 +156,7 @@ void retro_reset()
     if (!s_machine) return;
     s_machine->load(*s_cart);
     s_machine->set_boost(s_boost);
+    s_machine->set_spread(s_spread);
 }
 
 void retro_run()
@@ -161,6 +166,7 @@ void retro_run()
     bool changed = false;
     if (s_env(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &changed) && changed) read_options();
     if (c.boost != s_boost) s_machine->set_boost(s_boost); // a loaded state may carry another speed
+    s_machine->set_spread(s_spread);
 
     s_poll();
     // PICO-8's button order. O and X sit on A and B.
