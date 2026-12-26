@@ -107,6 +107,15 @@ int SDL_PollEvent(void *e)
             return 1;
         }
     }
+    if (getenv("WATCH_REPEAT")) for (i = 0; e && i < plans; ++i) { /* as a held key does: after half a second, 30 times a second */
+        static double last[64];
+        if (plan[i].down && at - plan[i].from > 0.5 && at - last[i] > 0.033) {
+            Key k; memset(&k, 0, sizeof k); last[i] = at;
+            k.type = 0x300; k.timestamp = (uint32_t)now_ms; k.window = 1; k.state = 1; k.repeat = 1; k.scancode = plan[i].code; k.sym = plan[i].sym;
+            memset(e, 0, 56); memcpy(e, &k, sizeof k);
+            return 1;
+        }
+    }
     if (!real) real = (int (*)(void *))dlsym(RTLD_NEXT, "SDL_PollEvent");
     return real ? real(e) : 0;
 }

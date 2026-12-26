@@ -51,7 +51,7 @@ struct Header {
 static uint32_t layout()
 {
     // The first number is a revision: raise it when saved tables or fields change their meaning.
-    const uint32_t sizes[] = {9, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
+    const uint32_t sizes[] = {10, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
                               sizeof(TValue), sizeof(Node), sizeof(Proto), sizeof(CallInfo), OP_EXTRAARG,
                               // sizes alone can stay the same when a field is added
                               offsetof(Core, ticks), offsetof(Core, looped), offsetof(Core, saving), offsetof(Core, held), offsetof(Core, mouse_x), offsetof(Core, name),
@@ -177,6 +177,7 @@ bool Machine::load(const Cart &cart, const std::string &param, const std::string
     c.spread = spread;
     std::memcpy(c.input, input, 8);
     c.menu_was = input[0]; // still down is not a new press
+    std::memset(c.stale, 0xff, 8);
     std::memcpy(c.rom, cart.rom, Cart::DATA);
     std::memcpy(c.ram, cart.rom, Cart::DATA);
     if (seed) seed_random(c, seed = seed * 1664525u + 1013904223u);
@@ -358,7 +359,7 @@ void Machine::sample(bool clock)
     if (c.pending[0] & 64) c.menu_due = 1;
     for (int p = 0; p < 8; ++p) {
         c.buttons[p] = c.pending[p];
-        c.pending[p] = c.input[p] & 0xbf;
+        c.pending[p] = c.input[p] & ~c.stale[p] & 0xbf;
         c.ram[0x5f4c + p] = c.buttons[p];
         for (int b = 0; b < 8; ++b) c.held[p][b] = c.buttons[p] >> b & 1 ? c.held[p][b] + 1 : 0;
     }
@@ -448,7 +449,10 @@ void Machine::run()
     Core &c = *m_core;
     // The cart sees start for one update, however long it is down. The menu opens when that frame
     // is done, unless the cart wants the press for itself. Half a second always opens it.
-    for (int p = 0; p < 8; ++p) c.pending[p] |= c.input[p] & 0xbf;
+    for (int p = 0; p < 8; ++p) {
+        c.stale[p] &= c.input[p];
+        c.pending[p] |= c.input[p] & ~c.stale[p] & 0xbf;
+    }
     const uint8_t menu = c.input[0];
     const bool start = menu & 64 && !(c.menu_was & 64);
     if (c.paused) { run_menu(); c.menu_was = menu; c.menu_held = 0; return; }

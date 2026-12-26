@@ -44,6 +44,7 @@ struct Core {
     uint32_t holding;     // the picture stays that of the cart before, until this one shows its own
     uint32_t held[8][8];  // updates each button has been down
     uint8_t input[8], pending[8], buttons[8]; // now, since last update, seen by the cart
+    uint8_t stale[8]; // down since before the cart started: it doesn't see these until they are let go, as in PICO-8
     uint8_t keys[32];     // keyboard keys that are down, a bit for each SDL scan code
     char typed[32];       // characters the cart has not read yet
     uint32_t typed_count;

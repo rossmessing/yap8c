@@ -44,6 +44,20 @@ static std::string left(const std::string &code)
 
 int main()
 {
+    // Buttons that are down when a cart starts, or start another
+    {
+        auto m = std::make_unique<Machine>();
+        Cart cart; cart.name = "held.p8";
+        cart.code = ("n=0 function _update60() n+=1 if btn(5) then poke(0x4300,@0x4300+1) end if n==60 and stat(6)==\"\" then run(\"again\") end end");
+        m->load(cart);
+        auto hold = [&](int ticks, uint8_t b) { for (int i = 0; i < ticks; ++i) { m->press(0, b); m->tick(); } return std::to_string(m->core().ram[0x4300]); };
+        expect("held from before", hold(20, 32), "0");
+        hold(2, 0);
+        expect("pressed again", hold(10, 32), "10");
+        expect("held through run()", hold(240, 32), "38"); // the 28 before it, and none after
+        hold(2, 0);
+        expect("pressed after run()", hold(10, 32), "48");
+    }
     expect("comment in a comment", left("--[[ a\n[[ b ]]) c\n--]]\npoke(0x4300,7)"), "7");
     expect("comments apart", left("--[[ a [[ b ]]\npoke(0x4300,7)\n--]]"), "7");
     expect("another error", left("--[[ a\n[[ b ]]) c\n--]]\npoke(0x4300,7"), "cart:2: unexpected symbol near ')'");
