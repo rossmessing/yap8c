@@ -4,6 +4,9 @@ Yet Another PICO-8 Core: an open reimplementation of the PICO-8 runtime as a Ret
 (libretro) core. It aims to behave exactly like PICO-8, including where games slow down.
 Not affiliated with or endorsed by Lexaloffle.
 
+To make your own games, or to browse and play carts with Splore, buy
+[PICO-8](https://www.lexaloffle.com/pico-8.php) from Lexaloffle.
+
 Written with Claude, an AI assistant. Directed and play-tested by Ross Messing, and checked against PICO-8 0.2.7.
 
 **Status: playable, with sound.** Cartridges (`.p8`, `.p8.png`), graphics, sound, music,
