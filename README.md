@@ -59,6 +59,10 @@ Sound is compared with recordings too: `tools/sound_carts.py` and `tools/live_ca
 write the carts, `tools/cube_sound.sh` records them in your own PICO-8 on a handheld, and
 `tools/check_sound.sh` and `tools/live_compare.py` compare.
 
+`tools/fuzz.py` looks for differences by itself: it writes random carts, runs them in yap8c and in your own copy
+of PICO-8, and cuts each difference down to a line or two. `tools/vm_setup.sh` makes the small Linux machine it
+runs PICO-8 in (on a Mac with an ARM processor).
+
 To check CPU costs, run the carts from `tools/calibrate.py write SET` in your own copy of
 PICO-8 and compare the output. PICO-8 is only run and observed, never disassembled.
 Its files must not be committed.

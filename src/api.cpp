@@ -197,7 +197,11 @@ static int all_next(lua_State *L)
 static int t_all(lua_State *L)
 {
     lua_settop(L, 1);
-    if (!lua_istable(L, 1)) { lua_settop(L, 0); lua_newtable(L); }
+    if (!lua_istable(L, 1)) { // nothing, or a string, has nothing in it
+        if (!lua_isnil(L, 1) && lua_type(L, 1) != LUA_TSTRING) return luaL_error(L, "attempt to index a %s value", luaL_typename(L, 1));
+        lua_settop(L, 0);
+        lua_newtable(L);
+    }
     charge(L, -1);
     lua_pushinteger(L, 0);
     lua_pushnil(L);

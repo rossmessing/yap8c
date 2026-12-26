@@ -203,7 +203,7 @@ static int pico8_tostr(lua_State *l) {
             break;
         case LUA_TNUMBER: {
             lua_Number x = lua_tonumber(l, 1);
-            if (flags) {
+            if (flags & 0x3) {  /* yap8c: other bits mean nothing */
                 uint32_t b = (uint32_t)x.bits();
                 if ((flags & 0x3) == 0x3) {
                     sprintf(buffer, "0x%04x%04x", (b >> 16) & 0xffff, b & 0xffff);
@@ -274,7 +274,7 @@ static int pico8_tonum(lua_State *l) {
         }
         case LUA_TNUMBER: ret = lua_tonumber(l, 1); break;
         // PICO-8 0.2.3 changelog: “tonum(boolean_value) returns 1 or 0 instead of nil”
-        case LUA_TBOOLEAN: ret = lua_toboolean(l, 1) ? 1 : 0; break;
+        case LUA_TBOOLEAN: ret = !lua_toboolean(l, 1) ? lua_Number(0) : lua_tointeger(l, 2) & 0x2 ? lua_Number::frombits(1) : lua_Number(1); break;
         default: return 0;
     }
     lua_pushnumber(l, ret);

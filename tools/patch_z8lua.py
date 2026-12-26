@@ -268,3 +268,7 @@ sub('lauxlib.c', [("""        lua_pushfstring(L, "%s: %p", luaL_typename(L, idx)
 sub('luaconf.h', [("#undef LUA_MSASMTRICK\n", "#undef LUA_MSASMTRICK\n#undef LUA_NANTRICK // yap8c: only works for doubles\n")])
 # 65537 is 1 to our numbers. Looked up as 65537 it's never found, so the table was rebuilt on every add().
 sub('ltable.c', [('void luaH_setint (lua_State *L, Table *t, int key, TValue *value) {\n', 'void luaH_setint (lua_State *L, Table *t, int key, TValue *value) {\n  if (key > 0xffff) key -= 0x10000;  /* yap8c: the same number, or a full table is rebuilt every time */\n')])
+
+# ---- flags, as PICO-8 0.2.7 reads them ----
+sub('lpico8lib.c', [('            if (flags) {\n                uint32_t b = (uint32_t)x.bits();', '            if (flags & 0x3) {  /* yap8c: other bits mean nothing */\n                uint32_t b = (uint32_t)x.bits();')])
+sub('lpico8lib.c', [('case LUA_TBOOLEAN: ret = lua_toboolean(l, 1) ? 1 : 0; break;\n        default: return 0;', 'case LUA_TBOOLEAN: ret = !lua_toboolean(l, 1) ? lua_Number(0) : lua_tointeger(l, 2) & 0x2 ? lua_Number::frombits(1) : lua_Number(1); break;\n        default: return 0;')])

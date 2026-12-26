@@ -52,7 +52,7 @@ struct Printer : TextState {
         cost += 8572 * by;
     }
 
-    void glyph(const uint8_t *bits, int w, int h, int gw, int gh, bool pad, int dy, bool bare = false)
+    void glyph(const uint8_t *bits, int w, int h, int gw, int gh, bool pad, int dy)
     {
         const int sx = wide() ? 2 : 1, sy = tall() ? 2 : 1;
         if (!placed && !(d.ram[0x5f36] & 0x40)) scroll(y - d.camy + h * sy - 128);
@@ -61,6 +61,12 @@ struct Printer : TextState {
         auto on = [&](int i, int j) { return i >= 0 && j >= 0 && i < gw && j < gh && bits[j] >> i & 1; };
         // Dots and stripes thin out the letter first. Outlines and inverting then go by what is left.
         auto gap = [&](int u, int v) { return st.dots ? u + 1 < sx || v : st.stripe && (st.tall ? v : u + 1 < sx); };
+        // fillp() shows in the background and the underline. Its gaps are colour 0, or clear.
+        auto patterned = [&](int px, int py, int c) {
+            const int bit = 15 - (px & 3) - 4 * (py & 3);
+            if (!((d.ram[0x5f31] | d.ram[0x5f32] << 8) >> bit & 1)) plot(px, py, c);
+            else if (!(d.ram[0x5f33] & 1)) plot(px, py, 0);
+        };
         // The background goes first, then the outline, then the letter, or all around it when inverted.
         const bool box = st.solid || st.invert;
         const int from = box && pad ? -1 : 0, high = st.invert ? std::min(h, 8) : h;
@@ -72,7 +78,7 @@ struct Printer : TextState {
         auto each = [&](auto &&f) {
             for (int py = from * sy; py < high * sy; ++py) for (int px = from * sx; px < w * sx; ++px) f(px, py, ink(px, py));
         };
-        if (st.solid) each([&](int px, int py, bool letter) { if (!letter || hollow) plot(bx + px, by + py, bg); });
+        if (st.solid) each([&](int px, int py, bool letter) { if (!letter || hollow) patterned(bx + px, by + py, bg); });
         if (outline) each([&](int px, int py, bool letter) {
             static const int8_t at[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
             if (letter) for (int b = 0; b < 8; ++b)
@@ -81,7 +87,7 @@ struct Printer : TextState {
         });
         if (!hollow) each([&](int px, int py, bool letter) { if (letter) plot(bx + px, by + py, fg); });
         // One pixel thick at any size, so there are gaps under wide text, as in PICO-8.
-        if (st.under) for (int i = 0; i <= w; ++i) plot(bx - (bare ? 0 : sx) + i, by + std::min(h, 8) * sy, fg);
+        if (st.under) for (int i = 0; i <= w; ++i) patterned(bx - (pad ? sx : 0) + i, by + std::min(h, 8) * sy, fg);
         // Letters that only touch the clip area from outside cost as much as visible ones.
         const bool seen = bx < d.x1 + sx && bx + w * sx >= d.x0 && by < d.y1 + sy && by + h * sy >= d.y0;
         cost += seen ? (w <= 4 ? 36 : 8 + 7 * w) * sx * sy : 4;
@@ -210,7 +216,7 @@ struct Printer : TextState {
             if (left() < (text ? 16 : 8)) break; // too short: what is there is printed
             for (uint8_t &b : bits) b = text ? uint8_t(hex(2)) : next();
             if (wrap && x + (wide() ? 16 : 8) > wrap) newline();
-            glyph(bits, 8, 8, 8, 8, (c == ',' || c == ';') && st.pad, 0, c == '.' || c == ':');
+            glyph(bits, 8, 8, 8, 8, (c == ',' || c == ';') && st.pad, 0);
             break;
         }
         case '@': case '!': {
