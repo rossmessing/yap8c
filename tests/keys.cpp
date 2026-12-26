@@ -10,8 +10,25 @@
 static std::string said;
 static retro_keyboard_callback keys;
 static void RETRO_CALLCONV note(retro_log_level, const char *f, ...) { char b[4096]; va_list a; va_start(a, f); std::vsnprintf(b, sizeof b, f, a); va_end(a); said += b; }
+static const char *layout;         // the button option, or none
+static bool changed;
+static std::string names;          // what A and B are called
+static unsigned pressed = 99;
 static bool env(unsigned cmd, void *data)
 {
+    if (cmd == RETRO_ENVIRONMENT_GET_VARIABLE) {
+        auto *v = static_cast<retro_variable *>(data);
+        if (std::strcmp(v->key, "yap8c_buttons") || !layout) return false;
+        v->value = layout;
+        return true;
+    }
+    if (cmd == RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE) { *static_cast<bool *>(data) = changed; changed = false; return true; }
+    if (cmd == RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS) {
+        names.clear();
+        for (auto *d = static_cast<const retro_input_descriptor *>(data); d->description; ++d)
+            if (!d->port && (d->id == RETRO_DEVICE_ID_JOYPAD_A || d->id == RETRO_DEVICE_ID_JOYPAD_B)) names += d->description;
+        return true;
+    }
     if (cmd == RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK) { keys = *static_cast<retro_keyboard_callback *>(data); return true; }
     if (cmd == RETRO_ENVIRONMENT_GET_LOG_INTERFACE) { static_cast<retro_log_callback *>(data)->log = note; return true; }
     return cmd == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT;
@@ -27,7 +44,7 @@ int main(int argc, char **argv)
     retro_set_environment(env);
     retro_set_video_refresh([](const void *, unsigned, unsigned, size_t) {});
     retro_set_input_poll([] {});
-    retro_set_input_state([](unsigned, unsigned, unsigned, unsigned) -> int16_t { return 0; });
+    retro_set_input_state([](unsigned port, unsigned device, unsigned, unsigned id) -> int16_t { return !port && device == RETRO_DEVICE_JOYPAD && id == pressed; });
     retro_set_audio_sample_batch([](const int16_t *, size_t n) { return n; });
     const std::string cart = "pico-8 cartridge // http://www.pico-8.com\nversion 42\n__lua__\npoke(0x5f2d,1)\n"
         "function _update60() local s=\"\" while stat(30) do s..=ord(stat(31))..\",\" end\n"
@@ -59,6 +76,17 @@ int main(int argc, char **argv)
     fine &= retro_load_game(&game) && retro_unserialize(state.data(), state.size());
     for (int i = 0; i < 5; ++i) retro_run();
     fine &= said == typed; // no keys are stuck
+
+    // Buttons, with the option as it starts, swapped while playing, and back. O is bit 4 and X is bit 5.
+    const auto *ram = static_cast<const unsigned char *>(retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM));
+    auto press = [&](unsigned id) { pressed = id; retro_run(); retro_run(); const int got = ram[0x5f4c]; pressed = 99; retro_run(); retro_run(); return got; };
+    for (const char *way : {static_cast<const char *>(nullptr), "O on B, X on A", "O on A, X on B"}) {
+        const bool swapped = way && way[5] == 'B';
+        layout = way; changed = true; retro_run();
+        fine &= names == (swapped ? "XO" : "OX");
+        fine &= press(RETRO_DEVICE_ID_JOYPAD_A) == (swapped ? 32 : 16) && press(RETRO_DEVICE_ID_JOYPAD_B) == (swapped ? 16 : 32);
+        fine &= press(RETRO_DEVICE_ID_JOYPAD_LEFT) == 1;
+    }
     const retro_game_info none = {"/no/such/cart.p8", nullptr, 0, nullptr};
     retro_unload_game();
     fine &= !retro_load_game(&none) && !retro_load_game(nullptr);

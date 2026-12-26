@@ -58,6 +58,11 @@ To check CPU costs, run the carts from `tools/calibrate.py write SET` in your ow
 PICO-8 and compare the output. PICO-8 is only run and observed, never disassembled.
 Its files must not be committed.
 
+## Controls
+
+The d-pad moves. PICO-8's O button is on RetroPad A and X is on B. The first core option,
+**O and X buttons**, swaps them, also while playing. Start opens the pause menu.
+
 ## Known limits
 
 - States only load on machines with the same pointer size, byte order and heap layout.

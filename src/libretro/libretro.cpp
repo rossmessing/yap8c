@@ -45,6 +45,19 @@ static void show(const std::string &text)
     s_env(RETRO_ENVIRONMENT_SET_MESSAGE, &m);
 }
 
+static bool s_swap; // O on RetroPad B and X on A
+
+// The names RetroArch shows for the buttons.
+static void name_buttons()
+{
+#define B(id, name) {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_##id, name}
+    static retro_input_descriptor pads[8 * 7 + 1];
+    const retro_input_descriptor pad[7] = {B(LEFT, "Left"), B(RIGHT, "Right"), B(UP, "Up"), B(DOWN, "Down"), B(A, s_swap ? "X" : "O"), B(B, s_swap ? "O" : "X"), B(START, "Pause menu")};
+#undef B
+    for (unsigned n = 0; n < 8 * 7; ++n) { pads[n] = pad[n % 7]; pads[n].port = n / 7; }
+    s_env(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, pads);
+}
+
 static void read_options()
 {
     retro_variable v = {"yap8c_cpu", nullptr};
@@ -55,6 +68,9 @@ static void read_options()
     }
     v = {"yap8c_spread", nullptr};
     s_spread = s_env(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value ? !std::strcmp(v.value, "On") : s_spread_default;
+    v = {"yap8c_buttons", nullptr};
+    s_swap = s_env(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value && !std::strncmp(v.value, "O on B", 6);
+    name_buttons();
     if (s_machine) { s_machine->set_boost(s_boost); s_machine->set_spread(s_spread); }
 }
 
@@ -102,6 +118,7 @@ void retro_set_environment(retro_environment_t env)
 {
     s_env = env;
     static const retro_variable options[] = {
+        {"yap8c_buttons", "O and X buttons; O on A, X on B|O on B, X on A"},
         {"yap8c_cpu", "CPU speed; Accurate|2x (less slowdown)|4x (no slowdown)"},
         {"yap8c_spread", "Spread out heavy frames (for slow devices); " SPREAD_CHOICES},
         {nullptr, nullptr},
@@ -159,12 +176,6 @@ bool retro_load_game(const retro_game_info *game)
     retro_pixel_format format = RETRO_PIXEL_FORMAT_RGB565;
     if (!s_env(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) return false;
 
-#define B(id, name) {0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_##id, name}
-    static retro_input_descriptor pads[8 * 7 + 1];
-    static const retro_input_descriptor pad[7] = {B(LEFT, "Left"), B(RIGHT, "Right"), B(UP, "Up"), B(DOWN, "Down"), B(A, "O"), B(B, "X"), B(START, "Pause menu")};
-#undef B
-    for (unsigned n = 0; n < 8 * 7; ++n) { pads[n] = pad[n % 7]; pads[n].port = n / 7; }
-    s_env(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, pads);
     retro_keyboard_callback keys = {keyboard};
     s_env(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &keys);
     std::memset(s_keys, 0, sizeof s_keys);
@@ -213,9 +224,9 @@ void retro_run()
     s_machine->set_spread(s_spread);
 
     s_poll();
-    // PICO-8's button order. O and X sit on A and B.
-    static const unsigned order[7] = {RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT, RETRO_DEVICE_ID_JOYPAD_UP,
-        RETRO_DEVICE_ID_JOYPAD_DOWN, RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_START};
+    // PICO-8's button order
+    const unsigned order[7] = {RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT, RETRO_DEVICE_ID_JOYPAD_UP,
+        RETRO_DEVICE_ID_JOYPAD_DOWN, unsigned(s_swap ? RETRO_DEVICE_ID_JOYPAD_B : RETRO_DEVICE_ID_JOYPAD_A), unsigned(s_swap ? RETRO_DEVICE_ID_JOYPAD_A : RETRO_DEVICE_ID_JOYPAD_B), RETRO_DEVICE_ID_JOYPAD_START};
     for (int p = 0; p < 8; ++p) {
         uint8_t bits = 0;
         const int mask = s_masks ? s_input(p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_MASK) : 0;
