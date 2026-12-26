@@ -58,6 +58,27 @@ int main(int argc, char **argv)
     for (int i = 0; i < ticks && !m->core().finished; ++i) {
         const auto t0 = std::chrono::steady_clock::now();
         // With MASH=tick set, buttons are pressed in a fixed pattern from then on, to get past title screens.
+        if (const char *k = std::getenv("KEYS")) { // as WATCH_KEYS in sdl_watch.c: START-END:KEY,...
+            double from, to; char key; int n = 0; uint8_t down = 0;
+            std::memset(m->core().keys, 0, sizeof m->core().keys);
+            static bool shift; shift = false;
+            for (; std::sscanf(k, "%lf-%lf:%c%n", &from, &to, &key, &n) == 3; k += n + (k[n] == ','))
+                if (i >= from * 60 && i < to * 60) {
+                    static const char *const pad = "<>^Vzx", *const special = "REBT D";
+                    static const int codes[] = {40, 41, 42, 43, 44, 76}, arrows[] = {80, 79, 82, 81};
+                    int code = key == 'S' ? 225 : key == '0' ? 39 : key >= '1' && key <= '9' ? key - '1' + 30 : key - 'a' + 4;
+                    if (const char *at = std::strchr(pad, key)) { down |= uint8_t(1 << (at - pad)); if (at - pad < 4) code = arrows[at - pad]; }
+                    if (const char *at = std::strchr(special, key)) code = codes[at - special];
+                    shift |= key == 'S';
+                    m->core().keys[code >> 3] |= uint8_t(1 << (code & 7));
+                    if (i - 1 < from * 60) {
+                        if (key == 'R' || key == 'B' || key == 'T') m->type(key == 'R' ? 13 : key == 'B' ? 8 : 9);
+                        else if (key == ' ' || (key >= '0' && key <= '9')) m->type(key);
+                        else if (key >= 'a' && key <= 'z') m->type(shift ? key - 32 : key);
+                    }
+                }
+            m->press(0, down);
+        }
         if (std::getenv("MASH") && i >= std::atoi(std::getenv("MASH"))) m->press(0, uint8_t((i / 20 % 3 == 1 ? 16 << (i / 60 % 2) : 0) | (i / 45 % 5 < 4 ? 1 << (i / 45 % 5) : 0)));
         m->tick();
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

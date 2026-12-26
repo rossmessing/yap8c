@@ -185,6 +185,12 @@ bool Machine::open_save(uint32_t id)
     return known;
 }
 
+void Machine::type(int c)
+{
+    if (c >= 'A' && c <= 'Z') c += 128 - 'A'; // shifted letters are PICO-8's symbols
+    if (c > 0 && c < 256 && m_core->typed_count < sizeof m_core->typed) m_core->typed[m_core->typed_count++] = char(c);
+}
+
 void Machine::sample(bool clock)
 {
     Core &c = *m_core;

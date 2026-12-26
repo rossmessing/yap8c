@@ -38,6 +38,9 @@ struct Core {
     uint32_t holding;     // the picture stays that of the cart before, until this one shows its own
     uint32_t held[8][8];  // updates each button has been down
     uint8_t input[8], pending[8], buttons[8]; // now, since last update, seen by the cart
+    uint8_t keys[32];     // keyboard keys that are down, a bit for each SDL scan code
+    char typed[32];       // characters the cart has not read yet
+    uint32_t typed_count;
     int32_t mouse_x, mouse_y, mouse_buttons, mouse_wheel;
     char menu[6][20];
     char name[128], next[128], param[256], crumb[128];
@@ -75,6 +78,7 @@ public:
     uint32_t budget() const { return CYCLES_PER_SECOND / m_core->fps * m_core->boost; }
     uint32_t thirtieth() const { return CYCLES_PER_SECOND / 30 * m_core->boost; }
 
+    void type(int character); // from a keyboard
     void press(int player, uint8_t buttons) { m_core->input[player & 7] = buttons; }
     void video(uint16_t *rgb565, size_t pitch_in_pixels) const; // 128 x 128
     void set_boost(uint32_t times);

@@ -144,6 +144,7 @@ static int digit(char c)
 static bool from_text(const std::string &data, const ReadFile &read, Cart &out, std::string &error, bool plain)
 {
     for (int i = 0; i < 0x100; ++i) out.rom[0x3100 + i] = uint8_t(0x41 + i % 4);
+    for (int i = 0; i < 64; ++i) out.rom[0x3200 + i * 68 + 65] = i ? 16 : 1; // speed of an empty sound
     std::string section = plain ? "__lua__" : "";
     int row = 0;
     for (const std::string &line : split_lines(data)) {
@@ -163,9 +164,9 @@ static bool from_text(const std::string &data, const ReadFile &read, Cart &out, 
             for (int i = 0; i < 128; ++i) out.rom[0x3000 + row * 128 + i] = uint8_t(byte(i * 2));
         else if (section == "__map__" && row < 32)
             for (int i = 0; i < 128; ++i) out.rom[0x2000 + row * 128 + i] = uint8_t(byte(i * 2));
-        else if (section == "__sfx__" && row < 64 && n >= 8) {
+        else if (section == "__sfx__" && row < 64) {
             uint8_t *s = out.rom + 0x3200 + row * 68;
-            for (int i = 0; i < 4; ++i) s[64 + i] = uint8_t(byte(i * 2));
+            for (int i = 0; i < 4 && i * 2 + 1 < n; ++i) s[64 + i] = uint8_t(byte(i * 2));
             for (int i = 0; i < 32 && 8 + i * 5 + 4 < n; ++i) {
                 const char *p = &line[size_t(8 + i * 5)];
                 const int wave = digit(p[2]);

@@ -61,7 +61,8 @@ Its files must not be committed.
 - Noise is random, so it matches PICO-8 in loudness and character, not sample by sample.
 - Slides can be off by one pitch step in 1554, and some sounds that use other sounds as
   instruments drift slightly in phase. `stat` sound values can be one tick apart.
-- No keyboard input.
+- Carts that read the keyboard work, but RetroArch uses many keys itself. Its Game Focus mode
+  (Scroll Lock by default) passes them all to the cart.
 - RetroArch may open `.p8.png` files as pictures. Turn off Settings > User Interface >
   "Use Built-In Image Viewer" (`builtin_imageviewer_enable = "false"`; muOS already does).
 - `cstore` changes last only until the game is closed.

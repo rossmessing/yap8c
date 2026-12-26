@@ -562,9 +562,10 @@ static int s_music(lua_State *L) // (pattern, fade in ms, channels to keep)
 
 static int s_serial(lua_State *L) // only 0x808, audio, has something at the other end
 {
-    charge(L, 8);
     const int from = integer(L, 2) & 0xffff, n = std::max(integer(L, 3), 0);
+    charge(L, 4);
     if (integer(L, 1) != 0x808) { lua_pushinteger(L, 0); return 1; }
+    charge(L, n / 4);
     lua_pushinteger(L, core().sound.write(ram(), from, n));
     return 1;
 }
@@ -594,8 +595,22 @@ static int s_stat(lua_State *L)
     case 6: lua_pushstring(L, c.param); break;
     case 7: lua_pushinteger(L, int(c.fps / c.steps)); break;
     case 8: lua_pushinteger(L, int(c.fps)); break;
-    case 28: case 30: case 110: case 120: case 121: lua_pushboolean(L, 0); break;
-    case 4: case 31: lua_pushliteral(L, ""); break;
+    case 28: {
+        const int k = integer(L, 2);
+        lua_pushboolean(L, ram()[0x5f2d] & 1 && k >= 0 && k < 256 && c.keys[k >> 3] >> (k & 7) & 1);
+        break;
+    }
+    case 30: lua_pushboolean(L, ram()[0x5f2d] & 1 && c.typed_count); break;
+    case 31:
+        if (ram()[0x5f2d] & 1 && c.typed_count) {
+            lua_pushlstring(L, c.typed, 1);
+            Core &own = core();
+            std::memmove(own.typed, own.typed + 1, --own.typed_count);
+        }
+        else lua_pushliteral(L, "");
+        break;
+    case 110: case 120: case 121: lua_pushboolean(L, 0); break;
+    case 4: lua_pushliteral(L, ""); break;
     case 32: lua_pushinteger(L, ram()[0x5f2d] & 1 ? c.mouse_x : 0); break;
     case 33: lua_pushinteger(L, ram()[0x5f2d] & 1 ? c.mouse_y : 0); break;
     case 34: lua_pushinteger(L, ram()[0x5f2d] & 1 ? c.mouse_buttons : 0); break;

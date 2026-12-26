@@ -1,0 +1,57 @@
+// yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
+// keys CORE: plays the part of RetroArch, presses keys and checks what the cart sees.
+#include "../src/libretro/libretro.h"
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <dlfcn.h>
+#include <string>
+static std::string said;
+static retro_keyboard_callback keys;
+static void RETRO_CALLCONV note(retro_log_level, const char *f, ...) { char b[4096]; va_list a; va_start(a, f); std::vsnprintf(b, sizeof b, f, a); va_end(a); said += b; }
+static bool env(unsigned cmd, void *data)
+{
+    if (cmd == RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK) { keys = *static_cast<retro_keyboard_callback *>(data); return true; }
+    if (cmd == RETRO_ENVIRONMENT_GET_LOG_INTERFACE) { static_cast<retro_log_callback *>(data)->log = note; return true; }
+    return cmd == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT;
+}
+int main(int argc, char **argv)
+{
+    void *so = argc > 1 ? dlopen(argv[1], RTLD_NOW) : nullptr;
+    if (!so) return 2;
+#define F(name) const auto name = reinterpret_cast<decltype(&::name)>(dlsym(so, #name))
+    F(retro_set_environment); F(retro_set_video_refresh); F(retro_set_input_poll); F(retro_set_input_state);
+    F(retro_set_audio_sample_batch); F(retro_init); F(retro_load_game); F(retro_run); F(retro_unload_game); F(retro_deinit);
+    retro_set_environment(env);
+    retro_set_video_refresh([](const void *, unsigned, unsigned, size_t) {});
+    retro_set_input_poll([] {});
+    retro_set_input_state([](unsigned, unsigned, unsigned, unsigned) -> int16_t { return 0; });
+    retro_set_audio_sample_batch([](const int16_t *, size_t n) { return n; });
+    const std::string cart = "pico-8 cartridge // http://www.pico-8.com\nversion 42\n__lua__\npoke(0x5f2d,1)\n"
+        "function _update60() local s=\"\" while stat(30) do s..=ord(stat(31))..\",\" end\n"
+        "for i=0,255 do if stat(28,i) then s..=\"k\"..i..\",\" end end if s!=\"\" then printh(\"<\"..s..\">\") end end\n";
+    const std::string path = std::string(argv[1]) + ".keys.p8";
+    std::FILE *f = std::fopen(path.c_str(), "wb");
+    if (!f) return 2;
+    std::fwrite(cart.data(), 1, cart.size(), f); std::fclose(f);
+    const retro_game_info game = {path.c_str(), cart.data(), cart.size(), nullptr};
+    retro_init();
+    const bool ok = retro_load_game(&game);
+    std::remove(path.c_str());
+    if (!ok || !keys.callback) { std::puts("no game or no keyboard"); return 1; }
+    for (int i = 0; i < 5; ++i) retro_run();
+    keys.callback(true, RETROK_a, 'a', 0); retro_run(); keys.callback(false, RETROK_a, 0, 0); retro_run();
+    keys.callback(true, RETROK_e, 'E', RETROKMOD_SHIFT); keys.callback(false, RETROK_e, 0, 0); // quicker than a frame
+    keys.callback(true, RETROK_RETURN, 0, 0); retro_run(); keys.callback(false, RETROK_RETURN, 0, 0);
+    keys.callback(true, RETROK_UNKNOWN, 0x20ac, 0); keys.callback(true, 100000, 0, 0); // not on PICO-8's keyboard
+    for (int i = 0; i < 100; ++i) keys.callback(true, RETROK_1, '1', 0); // more than there is room for
+    keys.callback(false, RETROK_1, 0, 0);
+    for (int i = 0; i < 5; ++i) retro_run();
+    retro_unload_game(); retro_deinit();
+    std::string want = "<97,k4,><132,13,k40,><", got;
+    for (int i = 0; i < 32; ++i) want += "49,";
+    want += ">";
+    for (size_t a = 0; (a = said.find('<', a)) != std::string::npos; ) { const size_t b = said.find('>', a); if (b == std::string::npos) break; got += said.substr(a, b - a + 1); a = b; }
+    if (got != want) { std::printf("got  %s\nwant %s\n%s\n", got.c_str(), want.c_str(), said.c_str()); return 1; }
+    std::puts("ok");
+}

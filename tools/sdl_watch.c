@@ -71,9 +71,9 @@ static void read_plan(void)
         double a, b; char k; int n = 0;
         if (sscanf(s, "%lf-%lf:%c%n", &a, &b, &k, &n) != 3) break;
         plan[plans].from = a; plan[plans].to = b;
-        /* < > ^ v are the arrow keys */
-        plan[plans].code = k == '>' ? 79 : k == '<' ? 80 : k == 'V' ? 81 : k == '^' ? 82 : k - 'a' + 4;
-        plan[plans].sym = k == '>' || k == '<' || k == 'V' || k == '^' ? plan[plans].code | 1 << 30 : k;
+        /* < > ^ V are the arrow keys, R return, B backspace, T tab, S shift, E escape, D delete; the rest type themselves */
+        plan[plans].code = k == '>' ? 79 : k == '<' ? 80 : k == 'V' ? 81 : k == '^' ? 82 : k == 'R' ? 40 : k == 'E' ? 41 : k == 'B' ? 42 : k == 'T' ? 43 : k == ' ' ? 44 : k == 'D' ? 76 : k == 'S' ? 225 : k == '0' ? 39 : k >= '1' && k <= '9' ? k - '1' + 30 : k - 'a' + 4;
+        plan[plans].sym = k == '>' || k == '<' || k == 'V' || k == '^' ? plan[plans].code | 1 << 30 : k == 'R' ? 13 : k == 'E' ? 27 : k == 'B' ? 8 : k == 'T' ? 9 : k == 'D' ? 127 : k == 'S' ? 225 | 1 << 30 : k;
         ++plans; s += n; if (*s == ',') ++s;
     }
 }
@@ -82,7 +82,13 @@ int SDL_PollEvent(void *e)
     static int (*real)(void *);
     int i;
     const double at = (now_ms - 1000) / 1000;
+    static char typed;
     if (plans < 0) read_plan();
+    if (e && typed) { /* text comes after the key, as from SDL */
+        const uint32_t text[3] = {0x303, (uint32_t)now_ms, 1};
+        memset(e, 0, 56); memcpy(e, text, sizeof text); ((char *)e)[12] = typed; typed = 0;
+        return 1;
+    }
     for (i = 0; e && i < plans; ++i) {
         const int want = at >= plan[i].from && at < plan[i].to;
         if (want != plan[i].down) {
@@ -91,6 +97,7 @@ int SDL_PollEvent(void *e)
             k.type = want ? 0x300 : 0x301; k.timestamp = (uint32_t)now_ms; k.window = 1; k.state = (uint8_t)want; k.scancode = plan[i].code; k.sym = plan[i].sym;
             fprintf(stderr, "watch: %.3f key %d %s\n", at, k.scancode, want ? "down" : "up");
             memset(e, 0, 56); memcpy(e, &k, sizeof k);
+            if (want && plan[i].sym >= 32 && plan[i].sym < 127) typed = (char)(keys[225] && plan[i].sym >= 'a' ? plan[i].sym - 32 : plan[i].sym);
             return 1;
         }
     }

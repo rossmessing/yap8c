@@ -60,6 +60,44 @@ static void read_options()
 
 extern "C" {
 
+// ---- keyboard ----
+// Events arrive between frames, so they wait here for the next one.
+static uint8_t s_keys[32];
+static char s_typed[32];
+static size_t s_typed_count;
+
+// PICO-8 numbers keys as SDL does, by their place on the keyboard.
+static int scan_code(unsigned k)
+{
+    if (k >= RETROK_a && k <= RETROK_z) return int(k - RETROK_a) + 4;
+    if (k >= RETROK_1 && k <= RETROK_9) return int(k - RETROK_1) + 30;
+    if (k >= RETROK_F1 && k <= RETROK_F12) return int(k - RETROK_F1) + 58;
+    if (k >= RETROK_KP1 && k <= RETROK_KP9) return int(k - RETROK_KP1) + 89;
+    static const uint16_t other[][2] = {{RETROK_0, 39}, {RETROK_RETURN, 40}, {RETROK_ESCAPE, 41}, {RETROK_BACKSPACE, 42}, {RETROK_TAB, 43},
+        {RETROK_SPACE, 44}, {RETROK_MINUS, 45}, {RETROK_EQUALS, 46}, {RETROK_LEFTBRACKET, 47}, {RETROK_RIGHTBRACKET, 48},
+        {RETROK_BACKSLASH, 49}, {RETROK_SEMICOLON, 51}, {RETROK_QUOTE, 52}, {RETROK_BACKQUOTE, 53}, {RETROK_COMMA, 54},
+        {RETROK_PERIOD, 55}, {RETROK_SLASH, 56}, {RETROK_CAPSLOCK, 57}, {RETROK_INSERT, 73}, {RETROK_HOME, 74}, {RETROK_PAGEUP, 75},
+        {RETROK_DELETE, 76}, {RETROK_END, 77}, {RETROK_PAGEDOWN, 78}, {RETROK_RIGHT, 79}, {RETROK_LEFT, 80}, {RETROK_DOWN, 81},
+        {RETROK_UP, 82}, {RETROK_KP_DIVIDE, 84}, {RETROK_KP_MULTIPLY, 85}, {RETROK_KP_MINUS, 86}, {RETROK_KP_PLUS, 87},
+        {RETROK_KP_ENTER, 88}, {RETROK_KP0, 98}, {RETROK_KP_PERIOD, 99}, {RETROK_LCTRL, 224}, {RETROK_LSHIFT, 225},
+        {RETROK_LALT, 226}, {RETROK_LSUPER, 227}, {RETROK_RCTRL, 228}, {RETROK_RSHIFT, 229}, {RETROK_RALT, 230}, {RETROK_RSUPER, 231}};
+    for (auto &o : other) if (o[0] == k) return o[1];
+    return -1;
+}
+
+static void RETRO_CALLCONV keyboard(bool down, unsigned key, uint32_t character, uint16_t)
+{
+    const int code = scan_code(key);
+    if (code >= 0) s_keys[code >> 3] = uint8_t(down ? s_keys[code >> 3] | 1 << (code & 7) : s_keys[code >> 3] & ~(1 << (code & 7)));
+    if (!down) return;
+    // Frontends disagree about characters for these keys, so the key itself decides.
+    if (key == RETROK_RETURN || key == RETROK_KP_ENTER) character = 13;
+    else if (key == RETROK_BACKSPACE) character = 8;
+    else if (key == RETROK_TAB) character = 9;
+    else if (character < 32 || character > 126) return;
+    if (s_typed_count < sizeof s_typed) s_typed[s_typed_count++] = char(character);
+}
+
 void retro_set_environment(retro_environment_t env)
 {
     s_env = env;
@@ -127,6 +165,10 @@ bool retro_load_game(const retro_game_info *game)
 #undef B
     for (unsigned n = 0; n < 8 * 7; ++n) { pads[n] = pad[n % 7]; pads[n].port = n / 7; }
     s_env(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, pads);
+    retro_keyboard_callback keys = {keyboard};
+    s_env(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &keys);
+    std::memset(s_keys, 0, sizeof s_keys);
+    s_typed_count = 0;
     uint64_t quirks = RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE | RETRO_SERIALIZATION_QUIRK_PLATFORM_DEPENDENT;
     s_env(RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS, &quirks);
 
@@ -186,6 +228,9 @@ void retro_run()
             if (s_masks ? mask >> order[b] & 1 : s_input(p, RETRO_DEVICE_JOYPAD, 0, order[b])) bits |= 1 << b;
         s_machine->press(p, bits);
     }
+    std::memcpy(c.keys, s_keys, sizeof c.keys);
+    for (size_t i = 0; i < s_typed_count; ++i) s_machine->type(uint8_t(s_typed[i]));
+    s_typed_count = 0;
     auto mouse = [](unsigned id) { return s_input(0, RETRO_DEVICE_MOUSE, 0, id); };
     c.mouse_x = std::clamp(c.mouse_x + mouse(RETRO_DEVICE_ID_MOUSE_X), 0, 127);
     c.mouse_y = std::clamp(c.mouse_y + mouse(RETRO_DEVICE_ID_MOUSE_Y), 0, 127);
