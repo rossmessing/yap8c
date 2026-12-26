@@ -49,8 +49,11 @@ struct Header {
 static uint32_t layout()
 {
     // The first number is a revision: raise it when saved tables or fields change their meaning.
-    const uint32_t sizes[] = {5, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
-                              sizeof(TValue), sizeof(Node), sizeof(Proto), sizeof(CallInfo), OP_EXTRAARG};
+    const uint32_t sizes[] = {6, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
+                              sizeof(TValue), sizeof(Node), sizeof(Proto), sizeof(CallInfo), OP_EXTRAARG,
+                              // sizes alone can stay the same when a field is added
+                              offsetof(Core, ticks), offsetof(Core, looped), offsetof(Core, held), offsetof(Core, mouse_x), offsetof(Core, name),
+                              offsetof(Core, sound), offsetof(Core, heard), offsetof(Core, rom), offsetof(Core, shown), offsetof(Core, ram)};
     uint32_t h = 2166136261u;
     for (uint32_t v : sizes) h = (h ^ v) * 16777619u;
     return h;
@@ -172,17 +175,31 @@ bool Machine::fetch(const std::string &name, Cart &out)
     return false;
 }
 
-bool Machine::open_save(uint32_t id)
+Machine::Slot *Machine::claim(uint32_t id, bool &known)
 {
     Slot *slot = nullptr;
     for (Slot &s : saves) if (s.id == id) slot = &s;
-    const bool known = slot;
+    known = slot;
     if (!slot) for (Slot &s : saves) if (!s.id) { slot = &s; break; }
     if (!slot) slot = &saves[3];
     if (slot->id != id) { slot->id = id; std::memset(slot->data, 0, 256); }
+    return slot;
+}
+
+bool Machine::open_save(uint32_t id)
+{
+    bool known;
+    keep_save(); // a cart may switch between names
+    const Slot *slot = claim(id, known);
     std::memcpy(m_core->ram + 0x5e00, slot->data, 256);
     m_core->saving = uint32_t(slot - saves) + 1;
+    m_core->save_id = id;
     return known;
+}
+
+void Machine::keep_save()
+{
+    if (m_core->saving) std::memcpy(saves[m_core->saving - 1].data, m_core->ram + 0x5e00, 256);
 }
 
 void Machine::type(int c)
@@ -239,7 +256,7 @@ void Machine::change_cart()
     const uint32_t what = c.request;
     const std::string name = c.name, next = what == BACK ? c.crumb : c.next, param = c.param, crumb = c.crumb;
     c.request = NOTHING;
-    if (c.saving) std::memcpy(saves[c.saving - 1].data, c.ram + 0x5e00, 256); // what it saved in its last moments
+    keep_save(); // what it saved in its last moments
     if (what == STOP) { present(); c.finished = 1; return; }
     // The next cart finds all other memory as this one left it. Some games pass things on that way.
     // The picture stays as well, colours and all, until the next cart has one.
@@ -253,7 +270,7 @@ void Machine::change_cart()
         std::copy(was.begin() + 0x5f80, was.end(), c.ram + 0x5f80);
     };
     if (what == RESTART) {
-        if (m_cart.name == name) { go(m_cart, crumb); return; }
+        if (m_cart.name.substr(0, sizeof(c.name) - 1) == name) { go(m_cart, crumb); return; } // name may be cut short
         Cart same;
         if (fetch(name, same)) go(same, crumb);
         else fail("can't find " + name);
@@ -302,7 +319,7 @@ void Machine::run()
     global_State *g = G(c.L);
     const bool resumed = g->preempting, over = resumed && c.used == c.paid; // over: past its budget
     const uint32_t slice = CYCLES_PER_SECOND / 60 * c.boost;
-    if (g->cpu > 0xc0000000u) { g->cpu -= 0x80000000u; g->cpulimit -= 0x80000000u; c.mark -= 0x80000000u; c.since -= 0x80000000u; }
+    if (g->cpu > 0xc0000000u) { g->cpu -= 0x80000000u; g->cpulimit = g->cpulimit > 0x80000000u ? g->cpulimit - 0x80000000u : 0; c.mark -= 0x80000000u; c.since -= 0x80000000u; }
     if (resumed && !over) {
         ++c.used;
         g->cpulimit = slice * c.used;
@@ -325,9 +342,11 @@ void Machine::run()
         g->cpu = 0;
     }
     g->preempting = 0;
+    g->stuck = 0;
 
     Running scope(this);
     const int status = lua_resume(c.cart, nullptr, !resumed && lua_status(c.cart) == LUA_OK ? 3 : 0);
+    if (g->preempting == 2) g->preempting = 0; // flip(), stop() and such end the frame
     if (status == LUA_YIELD && g->preempting) {
         if (c.used < c.paid) return;
         // ... and the picture so far is shown, such as a title and a progress bar while a map is made.
@@ -354,7 +373,7 @@ void Machine::run()
     }
     else if (status == LUA_OK) { present(); c.finished = 1; }
     else fail(lua_isstring(c.cart, -1) ? lua_tostring(c.cart, -1) : "error");
-    if (c.saving) std::memcpy(saves[c.saving - 1].data, c.ram + 0x5e00, 256);
+    keep_save();
 }
 
 // ---- pause menu: continue, the cart's own items, restart ----
@@ -398,13 +417,16 @@ void Machine::run_menu()
         global_State *g = G(L);
         const uint32_t cpu = g->cpu, limit = g->cpulimit, was = g->preempting;
         g->cpu = 0;
-        g->cpulimit = CYCLES_PER_SECOND; // plenty, and never reached by a sane callback
+        g->cpulimit = CYCLES_PER_SECOND; // plenty. luaG_overtime stops one that never ends.
         g->preempting = 0;
+        g->stuck = 0;
         lua_pushinteger(L, int(hit & 0x73));
         if (lua_pcall(L, 1, 1, 0) == LUA_OK) stay = lua_toboolean(L, -1);
         g->cpu = cpu;
         g->cpulimit = limit;
         g->preempting = was;
+        g->stuck = 0;
+        if (c.request == FLIPPED) c.request = NOTHING;
         if (c.request > FLIPPED) { lua_settop(L, 0); close(); change_cart(); return; }
     }
     lua_settop(L, 0);
@@ -513,9 +535,15 @@ bool Machine::restore(const void *in, size_t size)
     const char *p = static_cast<const char *>(in) + sizeof(h);
     const char *block = p + statics;
 
+    // The block's own idea of its size has to agree.
+    Arena arena;
+    std::memcpy(static_cast<void *>(&arena), block, sizeof arena);
+    if (arena.high != h.used) return false;
+
     // Same block, same code: rewind, run-ahead and netplay all land here.
     if (h.address == reinterpret_cast<uintptr_t>(m_core) && !std::memcmp(p, m_static.data(), statics)) {
         std::memcpy(static_cast<void *>(m_core), block, h.used);
+        find_save();
         return true;
     }
 
@@ -526,9 +554,16 @@ bool Machine::restore(const void *in, size_t size)
     const bool ok = copy->arena.high == h.used &&
         relocate(copy, reinterpret_cast<const char *>(uintptr_t(h.address)),
                  reinterpret_cast<const char *>(m_core), old.data(), m_static.data(), old.size());
-    if (ok) std::memcpy(static_cast<void *>(m_core), copy, h.used);
+    if (ok) { std::memcpy(static_cast<void *>(m_core), copy, h.used); find_save(); }
     free_block(copy);
     return ok;
+}
+
+// A state can come from a session that kept this cart's numbers in another slot, or had none.
+void Machine::find_save()
+{
+    bool known;
+    if (m_core->saving) m_core->saving = uint32_t(claim(m_core->save_id, known) - saves) + 1;
 }
 
 } // namespace yap8c

@@ -1,5 +1,6 @@
 // yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
-// keys CORE: plays the part of RetroArch, presses keys and checks what the cart sees.
+// keys CORE: plays the part of RetroArch. Presses keys and checks what the cart sees, then restarts
+// and reopens the game, and moves a state across.
 #include "../src/libretro/libretro.h"
 #include <cstdarg>
 #include <cstdio>
@@ -22,6 +23,7 @@ int main(int argc, char **argv)
 #define F(name) const auto name = reinterpret_cast<decltype(&::name)>(dlsym(so, #name))
     F(retro_set_environment); F(retro_set_video_refresh); F(retro_set_input_poll); F(retro_set_input_state);
     F(retro_set_audio_sample_batch); F(retro_init); F(retro_load_game); F(retro_run); F(retro_unload_game); F(retro_deinit);
+    F(retro_reset); F(retro_serialize_size); F(retro_serialize); F(retro_unserialize); F(retro_get_memory_data); F(retro_get_memory_size);
     retro_set_environment(env);
     retro_set_video_refresh([](const void *, unsigned, unsigned, size_t) {});
     retro_set_input_poll([] {});
@@ -37,7 +39,6 @@ int main(int argc, char **argv)
     const retro_game_info game = {path.c_str(), cart.data(), cart.size(), nullptr};
     retro_init();
     const bool ok = retro_load_game(&game);
-    std::remove(path.c_str());
     if (!ok || !keys.callback) { std::puts("no game or no keyboard"); return 1; }
     for (int i = 0; i < 5; ++i) retro_run();
     keys.callback(true, RETROK_a, 'a', 0); retro_run(); keys.callback(false, RETROK_a, 0, 0); retro_run();
@@ -47,7 +48,23 @@ int main(int argc, char **argv)
     for (int i = 0; i < 100; ++i) keys.callback(true, RETROK_1, '1', 0); // more than there is room for
     keys.callback(false, RETROK_1, 0, 0);
     for (int i = 0; i < 5; ++i) retro_run();
-    retro_unload_game(); retro_deinit();
+    const std::string typed = said;
+    retro_reset();
+    for (int i = 0; i < 5; ++i) retro_run();
+    std::string state(retro_serialize_size(), 0);
+    bool fine = retro_serialize(&state[0], state.size()) && retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) && retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
+    retro_unload_game();
+    fine &= !retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) && !retro_unserialize(state.data(), state.size()) && !retro_serialize_size();
+    retro_run(); retro_reset(); // with no game: nothing to do, nothing to crash
+    fine &= retro_load_game(&game) && retro_unserialize(state.data(), state.size());
+    for (int i = 0; i < 5; ++i) retro_run();
+    fine &= said == typed; // no keys are stuck
+    const retro_game_info none = {"/no/such/cart.p8", nullptr, 0, nullptr};
+    retro_unload_game();
+    fine &= !retro_load_game(&none) && !retro_load_game(nullptr);
+    retro_deinit();
+    std::remove(path.c_str());
+    if (!fine) { std::puts("restarting, reopening or states went wrong"); return 1; }
     std::string want = "<97,k4,><132,13,k40,><", got;
     for (int i = 0; i < 32; ++i) want += "49,";
     want += ">";

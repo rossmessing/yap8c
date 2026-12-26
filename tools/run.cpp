@@ -36,7 +36,7 @@ int main(int argc, char **argv)
     const std::string path = argv[1], folder = path.substr(0, path.rfind('/') == std::string::npos ? 0 : path.rfind('/') + 1);
     std::string data, error;
     Cart cart;
-    auto read = [&](const std::string &name, std::string &out) { return slurp(folder + name, out); };
+    auto read = [&](const std::string &name, std::string &out) { return read_beside(folder, name, out); };
     if (!slurp(path, data) || !parse_cart(data, path.substr(folder.size()), read, cart, error)) {
         std::fprintf(stderr, "load: %s\n", error.c_str());
         return 1;

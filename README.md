@@ -30,6 +30,9 @@ block and uses only whole numbers, so states restore it exactly on every device.
 
 The core is `build/yap8c_libretro`, its description `dist/yap8c_libretro.info`.
 
+`Makefile` and `jni/` are for libretro's build machines, which build cores that way
+(`make platform=unix`, `osx`, `win`, `ios-arm64` or `tvos-arm64`, and `ndk-build`).
+
 ### Android
 
 `tools/build_android.sh` builds `build/android/arm64-v8a/yap8c_libretro_android.so`. Copy it to the device, then in
@@ -58,6 +61,7 @@ Its files must not be committed.
 
 - States only load on machines with the same pointer size, byte order and heap layout.
 - State files are trusted. A deliberately corrupted file could crash the core.
+- Carts can only read files in their own folder and the folders below it, up to 4 MB each.
 - Noise is random, so it matches PICO-8 in loudness and character, not sample by sample.
 - Slides can be off by one pitch step in 1554, and some sounds that use other sounds as
   instruments drift slightly in phase. `stat` sound values can be one tick apart.

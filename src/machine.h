@@ -32,7 +32,7 @@ struct Core {
     uint32_t mark;        // cycle count when the latest update began
     uint32_t time60;      // cart time, in 60ths of a second
     uint32_t request;     // what the cart asked the machine to do
-    uint32_t saving;      // 1 + save slot, once cartdata() was called
+    uint32_t saving, save_id; // 1 + save slot, once cartdata() was called, and whose it is
     uint32_t paused, cursor, menu_was;
     uint32_t menu_due, menu_held; // the cart is seeing a start press; ticks start has been down
     uint32_t holding;     // the picture stays that of the cart before, until this one shows its own
@@ -89,6 +89,9 @@ public:
 
     // For the cart-facing functions.
     bool open_save(uint32_t id);
+    void keep_save();                     // writes the cart's saved numbers to its slot
+    Slot *claim(uint32_t id, bool &known);
+    void find_save();
     void sample(bool clock = true);        // time and buttons, once per update
     bool fetch(const std::string &name, Cart &out);
 

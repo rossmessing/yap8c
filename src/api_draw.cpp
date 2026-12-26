@@ -479,7 +479,7 @@ static int d_dset(lua_State *L)
 static int ask(lua_State *L, uint32_t what)
 {
     core().request = what;
-    G(L)->preempting = 0;
+    G(L)->preempting = 2; // out through every coroutine
     return lua_yield(L, 0);
 }
 
@@ -682,11 +682,12 @@ int api_flip(lua_State *L) // the loop's own flip
 static int s_flip(lua_State *L) // the cart's flip()
 {
     Core &c = core();
+    if (L->nny) return luaL_error(L, "can't flip here");
     // Inside _update and _draw only the work before the first flip decides how often to draw.
     if (c.stepped) { if (!c.flips++) c.heavy = heavy(L); c.mark = 0; } // the count starts again after a flip
     c.steps = 1;
     c.request = FLIPPED;
-    G(L)->preempting = 0;
+    G(L)->preempting = 2; // out through every coroutine
     return lua_yield(L, 0);
 }
 

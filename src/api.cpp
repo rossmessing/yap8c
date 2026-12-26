@@ -5,6 +5,7 @@
 #include "lauxlib.h"
 #include "lualib.h"
 #include "lstate.h"
+#include "ldebug.h"
 #include <cstring>
 
 extern const lua_CFunction yap8c_basecont[];
@@ -30,7 +31,7 @@ static int co_done(lua_State *L, lua_State *co, int status)
     while (status == LUA_YIELD && g->preempting) {
         if (L->nny == 0) return lua_yieldk(L, 0, 0, co_continue);
         g->preempting = 0;      // inside a C call: finish it, then stop
-        g->cpulimit = g->cpu + 256;
+        luaG_overtime(L);
         status = lua_resume(co, L, 0);
     }
     if (status == LUA_OK || status == LUA_YIELD) {
@@ -63,7 +64,7 @@ static int co_resume(lua_State *L)
         lua_pushliteral(L, "cannot resume dead coroutine");
         return 2;
     }
-    luaL_checkstack(co, narg, "too many arguments");
+    if (!lua_checkstack(co, narg)) return luaL_error(L, "too many arguments"); // an error in co itself would have no handler
     lua_xmove(L, co, narg);
     return co_done(L, co, lua_resume(co, L, narg));
 }
@@ -154,7 +155,7 @@ static int t_deli(lua_State *L)
 
 static int all_next(lua_State *L)
 {
-    int i = int(lua_tointeger(L, lua_upvalueindex(2)));
+    int i = lua_tonumber(L, lua_upvalueindex(2)).bits(); // as bits: tables can have more than 32767 items
     lua_settop(L, 0);
     lua_rawgeti(L, lua_upvalueindex(1), i);
     if (i == 0 || lua_rawequal(L, 1, lua_upvalueindex(3))) ++i; // else it was deleted
@@ -168,7 +169,7 @@ static int all_next(lua_State *L)
             lua_settop(L, 0);
         }
     }
-    lua_pushinteger(L, i);
+    lua_pushnumber(L, z8::fix32::frombits(i));
     lua_replace(L, lua_upvalueindex(2));
     // PICO-8 charges for the end of the loop, and refunds passes 2 to 16.
     const int passes = int(lua_tointeger(L, lua_upvalueindex(4)));

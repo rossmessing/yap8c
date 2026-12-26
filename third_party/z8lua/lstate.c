@@ -273,6 +273,7 @@ LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
   g->cpu = 0;
   g->cpulimit = ~0u;
   g->preempting = 0;
+  g->stuck = 0;
   g->pico8memory = NULL;
   g->gcstate = GCSpause;
   g->allgc = NULL;

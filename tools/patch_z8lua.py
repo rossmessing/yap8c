@@ -212,3 +212,55 @@ sub('lpico8lib.c', [('    // PICO-8 seems to top out at allowing 248 arguments\n
 sub('fix32.h', [('    static fix32 pow(fix32 x, fix32 y) { return fix32(std::pow(double(x), double(y))); }\n', '    // yap8c: as PICO-8 does it, step by step in fixed point: whole powers by squaring,\n    // then one square root for every bit of the fraction.\n    static fix32 pow(fix32 x, fix32 y)\n    {\n        if (y.bits() < 0) { x = fix32(1) / x; y = -y; }\n        const uint32_t e = uint32_t(y.bits());\n        fix32 r(1), q = x;\n        for (uint32_t n = e >> 16; n; n >>= 1) { if (n & 1) r = r * q; q = q * q; }\n        for (uint32_t f = e & 0xffff; f; f = f << 1 & 0xffff) {\n            x = frombits(x.bits() > 0 ? int32_t(std::sqrt(double(int64_t(x.bits()) << 16))) : 0);\n            if (f & 0x8000) r = r * x;\n        }\n        return r;\n    }\n')])
 sub('luaconf.h', [('#define luai_hashnum(i,n) (i = (n * z8::fix32::frombits(2654435769u)).bits())',
  '#define luai_hashnum(i,n) (i = (n).bits()) /* yap8c: as PICO-8, so pairs() visits numbers in the same order */')])
+
+# ---- robustness: carts come from strangers ----
+sub('lstate.h', [("  int preempting;         /* yap8c: current yield is a preemption, not the cart's */",
+"""  int preempting;         /* yap8c: 1 when the current yield is a preemption, 2 when it is a request
+                             to the machine (flip, stop, load), 0 when it is the cart's own */
+  unsigned int stuck;     /* yap8c: cycle count when a frame ran out where it can't yield, or 0 */""")])
+sub('lstate.c', [("  g->preempting = 0;\n", "  g->preempting = 0;\n  g->stuck = 0;\n")])
+sub('ldebug.h', [("LUAI_FUNC l_noret luaG_errormsg (lua_State *L);", "LUAI_FUNC l_noret luaG_errormsg (lua_State *L);\nLUAI_FUNC void luaG_overtime (lua_State *L);")])
+sub('ldebug.c', [("l_noret luaG_runerror (lua_State *L, const char *fmt, ...) {", """/*
+** yap8c: called when a frame's budget ran out inside a call that cannot yield, such as
+** a comparison made by del() or a menu item. It may go on for two seconds of PICO-8 time.
+*/
+void luaG_overtime (lua_State *L) {
+  global_State *g = G(L);
+  if (g->stuck == 0) g->stuck = g->cpu | 1;
+  if (g->cpu - g->stuck > (16u << 20) && g->cpu > g->stuck)
+    luaG_runerror(L, "this function never ends");
+  g->cpulimit = g->cpu + 256;
+}
+
+
+l_noret luaG_runerror (lua_State *L, const char *fmt, ...) {""")])
+sub('lvm.c', [("""  if (L->nny > 0) {
+    g->cpulimit = g->cpu + 256;
+    return;
+  }
+""", """  if (L->nny > 0) {
+    luaG_overtime(L);
+    return;
+  }
+"""),
+# byte by byte, as PICO-8, whatever language the frontend has set
+("    int temp = strcoll(l, r);\n", "    int temp = strcmp(l, r);  /* yap8c: not strcoll, which depends on the locale */\n")])
+sub('lpico8lib.c', [
+("    charge(l, lua_isnoneornil(l, 3) ? 2 : 2 * lua_tointeger(l, 3));\n", "    charge(l, lua_isnoneornil(l, 3) ? 2 : lua_tointeger(l, 3) > 0 ? 2 * lua_tointeger(l, 3) : 0);\n"),
+("    lua_checkstack(l, count);\n", "    luaL_checkstack(l, count, \"too many results\");\n"),
+("uint32_t bits = strtol(s, NULL, 10);", "uint32_t bits = uint32_t(strtoll(s, NULL, 10));  // long is 32 bits on some systems"),
+])
+sub('fix32.h', [
+("(uint32_t(x.bits()) >> (32 - y)));", "(uint32_t(x.bits()) >> (-y & 0x1f)));"),
+("(x.bits() << (32 - y)));", "(x.bits() << (-y & 0x1f)));"),
+])
+# An address in the machine's own block, so it's the same on every run and says nothing about the device.
+sub('lauxlib.c', [("""        lua_pushfstring(L, "%s: %p", luaL_typename(L, idx),
+                                            lua_topointer(L, idx));
+""", """        {
+          char at[12];
+          snprintf(at, sizeof at, "0x%08x", lua_iscfunction(L, idx) ? 0u :
+                   (unsigned int)((size_t)lua_topointer(L, idx) & (YAP8C_ARENA_SIZE - 1)));
+          lua_pushfstring(L, "%s: %s", luaL_typename(L, idx), at);
+        }
+""")])

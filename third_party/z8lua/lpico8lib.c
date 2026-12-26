@@ -261,7 +261,7 @@ static int pico8_tonum(lua_State *l) {
                 return 1;
             }
             else if (flags & 0x2) {
-                uint32_t bits = strtol(s, NULL, 10);
+                uint32_t bits = uint32_t(strtoll(s, NULL, 10));  // long is 32 bits on some systems
                 lua_pushnumber(l, lua_Number::frombits(bits));
                 return 1;
             }
@@ -295,7 +295,7 @@ static int pico8_chr(lua_State *l) {
 }
 
 static int pico8_ord(lua_State *l) {
-    charge(l, lua_isnoneornil(l, 3) ? 2 : 2 * lua_tointeger(l, 3));
+    charge(l, lua_isnoneornil(l, 3) ? 2 : lua_tointeger(l, 3) > 0 ? 2 * lua_tointeger(l, 3) : 0);
     size_t len;
     int n = 0;
     int count = 1;
@@ -312,7 +312,7 @@ static int pico8_ord(lua_State *l) {
     if (count < 1)
         return 0;
     // min stack is only 20. This could be a much longer string
-    lua_checkstack(l, count);
+    luaL_checkstack(l, count, "too many results");
     for (int i = 0; i < count; ++i)
         if (n + i >= 0 && size_t(n + i) < len) lua_pushnumber(l, uint8_t(s[n + i]));
         else lua_pushnil(l);

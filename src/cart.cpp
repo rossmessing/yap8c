@@ -5,9 +5,34 @@
 #include "lodepng.h"
 #include <algorithm>
 #include <cstring>
+#include <cstdio>
 #include <map>
+#include <sys/stat.h>
 
 namespace yap8c {
+
+bool read_beside(const std::string &folder, const std::string &name, std::string &data)
+{
+    if (name.empty() || name[0] == '/' || name[0] == '\\' || name.find('\0') != std::string::npos) return false;
+#ifdef _WIN32
+    if (name.find(':') != std::string::npos) return false; // another drive
+#endif
+    for (size_t at = 0; at < name.size(); ) {
+        const size_t end = std::min(name.find_first_of("/\\", at), name.size());
+        if (name.compare(at, end - at, "..") == 0) return false;
+        at = end + 1;
+    }
+    const std::string path = folder + name;
+    struct stat about;
+    if (stat(path.c_str(), &about) || (about.st_mode & S_IFMT) != S_IFREG || about.st_size > 4 << 20) return false;
+    std::FILE *f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    data.resize(size_t(about.st_size));
+    data.resize(std::fread(&data[0], 1, data.size(), f));
+    const bool ok = !std::ferror(f);
+    std::fclose(f);
+    return ok;
+}
 
 static constexpr size_t ROM = 0x8000, CODE = ROM - Cart::DATA;
 
@@ -131,6 +156,7 @@ static bool include(const std::string &line, const ReadFile &read, std::string &
         text = at == std::string::npos ? "" : text.substr(std::min(text.size(), text.find('\n', at + 1)));
     }
     if (tab == 0) text = text.substr(0, text.find("\n-->8"));
+    if (code.size() + text.size() > 8 << 20) { error = "too much code: " + file; return false; }
     code += text;
     if (code.empty() || code.back() != '\n') code += '\n';
     return true;
@@ -191,7 +217,9 @@ bool parse_cart(const std::string &data, const std::string &name, const ReadFile
     if (!data.compare(0, 4, "\x89PNG")) {
         std::vector<uint8_t> px;
         unsigned w = 0, h = 0;
-        if (lodepng::decode(px, w, h, p, data.size()) || w != 160 || h != 205) {
+        lodepng::State png;
+        if (lodepng_inspect(&w, &h, &png, p, data.size()) || w != 160 || h != 205 || // before it is unpacked
+            lodepng::decode(px, w, h, p, data.size()) || w != 160 || h != 205) {
             error = name + " is not a PICO-8 cartridge image";
             return false;
         }

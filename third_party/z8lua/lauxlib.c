@@ -748,8 +748,12 @@ LUALIB_API const char *luaL_tolstring (lua_State *L, int idx, size_t *len) {
         lua_pushliteral(L, "nil");
         break;
       default:
-        lua_pushfstring(L, "%s: %p", luaL_typename(L, idx),
-                                            lua_topointer(L, idx));
+        {
+          char at[12];
+          snprintf(at, sizeof at, "0x%08x", lua_iscfunction(L, idx) ? 0u :
+                   (unsigned int)((size_t)lua_topointer(L, idx) & (YAP8C_ARENA_SIZE - 1)));
+          lua_pushfstring(L, "%s: %s", luaL_typename(L, idx), at);
+        }
         break;
     }
   }

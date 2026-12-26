@@ -204,13 +204,13 @@ struct fix32
     static inline fix32 rotl(fix32 x, int y)
     {
         y &= 0x1f;
-        return frombits((x.bits() << y) | (uint32_t(x.bits()) >> (32 - y)));
+        return frombits((x.bits() << y) | (uint32_t(x.bits()) >> (-y & 0x1f)));
     }
 
     static inline fix32 rotr(fix32 x, int y)
     {
         y &= 0x1f;
-        return frombits((uint32_t(x.bits()) >> y) | (x.bits() << (32 - y)));
+        return frombits((uint32_t(x.bits()) >> y) | (x.bits() << (-y & 0x1f)));
     }
 
 private:

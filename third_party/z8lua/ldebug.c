@@ -610,6 +610,19 @@ l_noret luaG_errormsg (lua_State *L) {
 }
 
 
+/*
+** yap8c: called when a frame's budget ran out inside a call that cannot yield, such as
+** a comparison made by del() or a menu item. It may go on for two seconds of PICO-8 time.
+*/
+void luaG_overtime (lua_State *L) {
+  global_State *g = G(L);
+  if (g->stuck == 0) g->stuck = g->cpu | 1;
+  if (g->cpu - g->stuck > (16u << 20) && g->cpu > g->stuck)
+    luaG_runerror(L, "this function never ends");
+  g->cpulimit = g->cpu + 256;
+}
+
+
 l_noret luaG_runerror (lua_State *L, const char *fmt, ...) {
   va_list argp;
   va_start(argp, fmt);

@@ -73,7 +73,7 @@ static void preempt (lua_State *L, unsigned int cost) {
   global_State *g = G(L);
   CallInfo *ci = L->ci;
   if (L->nny > 0) {
-    g->cpulimit = g->cpu + 256;
+    luaG_overtime(L);
     return;
   }
   g->cpu -= cost;
@@ -245,7 +245,7 @@ static int l_strcmp (const TString *ls, const TString *rs) {
   const char *r = getstr(rs);
   size_t lr = rs->tsv.len;
   for (;;) {
-    int temp = strcoll(l, r);
+    int temp = strcmp(l, r);  /* yap8c: not strcoll, which depends on the locale */
     if (temp != 0) return temp;
     else {  /* strings are equal up to a `\0' */
       size_t len = strlen(l);  /* index of first `\0' in both strings */

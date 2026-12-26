@@ -10,7 +10,7 @@ add_library(yap8c STATIC ${Z8LUA} src/arena.cpp src/machine.cpp src/relocate.cpp
   src/api_draw.cpp src/draw.cpp src/text.cpp src/cart.cpp src/sound.cpp third_party/lodepng/lodepng.cpp)
 set_target_properties(yap8c PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(yap8c PUBLIC third_party/z8lua src third_party/lodepng)
-target_compile_definitions(yap8c PUBLIC LUA_USE_LONGJMP LUA_USE_ULONGJMP)
+target_compile_definitions(yap8c PUBLIC LUA_USE_LONGJMP $<$<NOT:$<BOOL:${WIN32}>>:LUA_USE_ULONGJMP>)
 set_source_files_properties(${Z8LUA} PROPERTIES COMPILE_OPTIONS "-xc++;-w")
 target_compile_options(yap8c PUBLIC -fno-strict-aliasing -fwrapv)
 add_executable(yap8c_run tools/run.cpp)
@@ -26,10 +26,17 @@ add_executable(yap8c_start_test tests/start.cpp)
 target_link_libraries(yap8c_start_test yap8c)
 add_test(NAME start COMMAND yap8c_start_test)
 
+add_executable(yap8c_hostile_test tests/hostile.cpp)
+target_link_libraries(yap8c_hostile_test yap8c)
+add_test(NAME hostile COMMAND yap8c_hostile_test ${CMAKE_CURRENT_BINARY_DIR})
+
 if(NOT WIN32)
 add_executable(yap8c_arena_test tests/arena.cpp)
 target_link_libraries(yap8c_arena_test yap8c)
 add_test(NAME arena COMMAND yap8c_arena_test)
+# A state saved by one process goes on the same way in another, where everything has other addresses.
+add_test(NAME process COMMAND sh -c "\"$1\" \"$2\" \"$3\" && \"$1\" resume \"$3.state\" 200 \"$2\" > \"$3.got\" && cmp \"$3.got\" \"$3.want\""
+  x $<TARGET_FILE:yap8c_state_test> ${CMAKE_SOURCE_DIR}/tests/lua/torture.lua ${CMAKE_CURRENT_BINARY_DIR}/process_test)
 endif()
 set_source_files_properties(third_party/eris/eris.c PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xc++;-w")
 add_executable(yap8c_bench tools/bench.cpp third_party/eris/eris.c)

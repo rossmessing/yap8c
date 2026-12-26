@@ -175,12 +175,7 @@ bool retro_load_game(const retro_game_info *game)
     const std::string path = game->path;
     const size_t slash = path.find_last_of("/\\");
     const std::string folder = slash == std::string::npos ? "" : path.substr(0, slash + 1);
-    const ReadFile read = [folder](const std::string &name, std::string &out) {
-        std::ifstream f(folder + name, std::ios::binary);
-        if (!f) return false;
-        out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-        return !f.bad();
-    };
+    const ReadFile read = [folder](const std::string &name, std::string &out) { return read_beside(folder, name, out); };
     std::string data, error;
     s_cart = std::make_unique<Cart>();
     if (!read(path.substr(folder.size()), data)) { show("Cannot open " + path); return false; }

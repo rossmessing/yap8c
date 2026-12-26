@@ -142,7 +142,9 @@ typedef struct global_State {
   lua_CFunction panic;  /* to be called in unprotected errors */
   unsigned int cpu;       /* yap8c: virtual cycles used since last reset */
   unsigned int cpulimit;  /* yap8c: preempt the cart at this many cycles */
-  int preempting;         /* yap8c: current yield is a preemption, not the cart's */
+  int preempting;         /* yap8c: 1 when the current yield is a preemption, 2 when it is a request
+                             to the machine (flip, stop, load), 0 when it is the cart's own */
+  unsigned int stuck;     /* yap8c: cycle count when a frame ran out where it can't yield, or 0 */
   lu_byte const *pico8memory;  /* pointer to PICO-8 RAM */
   struct lua_State *mainthread;
   const lua_Number *version;  /* pointer to version number */
