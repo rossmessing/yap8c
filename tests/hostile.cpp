@@ -1,6 +1,7 @@
 // yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
 // hostile FOLDER: carts that try to crash or freeze the core or to read other files, and states and
 // saves that arrive from other sessions. FOLDER is a place for a few temporary files.
+#include "files.h"
 #include "machine.h"
 #include "arena.h"
 #include <chrono>
@@ -74,6 +75,22 @@ int main(int argc, char **argv)
     const std::string png("\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x75\x30\0\0\x75\x30\x08\x06\0\0\0\x9f\x0e\x5a\x1c", 33);
     CHECK(!parse_cart(png, "a.p8.png", nullptr, cart, why));
 
+    // Files: names in any language, old contents replaced, folders and missing files told apart.
+    const std::string odd = dir + "\xc3\xa9\xe3\x83\x9d.p8d.txt";
+    std::string back;
+    CHECK(read_file(odd, back, 100) == Read::NONE);
+    CHECK(write_file(odd, "one") && write_file(odd, "two") && read_file(odd, back, 100) == Read::OK && back == "two");
+    CHECK(read_file(odd, back, 2) == Read::FAILED && read_file(dir, back, 100) == Read::FAILED);
+    CHECK(read_file(odd + ".part", back, 100) == Read::NONE);
+    CHECK(move_file(odd, dir + "yap8c_moved") && read_file(odd, back, 100) == Read::NONE);
+    std::remove((dir + "yap8c_moved").c_str());
+
+    // The newest typing counts.
+    auto typist = play("function _update() end");
+    for (int i = 0; i < 40; ++i) typist->type('z');
+    typist->type('a');
+    CHECK(typist->core().typed_count == 32 && typist->core().typed[31] == 'a' && typist->core().typed[0] == 'z');
+
     // Saved numbers follow their name, through other names and into other sessions.
     CHECK(play("cartdata(\"a\") dset(0,5) cartdata(\"b\") dset(0,6) cartdata(\"a\") poke(0x4300,dget(0))")->core().ram[0x4300] == 5);
     auto one = play("cartdata(\"one\") dset(0,7) function _update() dset(1,8) end");
@@ -84,8 +101,8 @@ int main(int argc, char **argv)
     two->keep_saved("other", kept); // another game's
     CHECK(two->restore(state.data(), state.size()));
     for (int i = 0; i < 62; ++i) two->tick();
-    CHECK(two->find_saved("one", kept) && kept[2] == 7 && kept[6] == 8);
-    CHECK(two->find_saved("other", kept) && kept[0] == 9);
+    CHECK(two->find_saved("one", kept) == Machine::Found::YES && kept[2] == 7 && kept[6] == 8);
+    CHECK(two->find_saved("other", kept) == Machine::Found::YES && kept[0] == 9);
 
     // Restarting works with a long file name.
     Cart longer; longer.name = name + ".p8"; longer.code = "poke(0x4300,1) if stat(6)==\"\" then run(\"again\") end poke(0x4301,1)";

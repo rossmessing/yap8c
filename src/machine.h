@@ -4,6 +4,7 @@
 #include "cart.h"
 #include "sound.h"
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,8 @@ struct Core {
     uint32_t request;     // what the cart asked the machine to do
     uint32_t saving;      // cartdata() was called, with this name
     char save_name[65];
+    uint32_t waiting;     // numbers of names the cart has left, on their way to the disk
+    struct { char name[65]; uint8_t bytes[256]; } left[4];
     uint32_t paused, cursor, menu_was;
     uint32_t menu_due, menu_held; // the cart is seeing a start press; ticks start has been down
     uint32_t holding;     // the picture stays that of the cart before, until this one shows its own
@@ -86,12 +89,15 @@ public:
     void video(uint16_t *rgb565, size_t pitch_in_pixels) const; // 128 x 128
     void set_boost(uint32_t times);
 
-    // Where the 256 bytes behind each cartdata() name are kept. In memory, unless the host
-    // sets these. They return false if there are none yet, or they can't be written.
+    // Where the 256 bytes behind each cartdata() name are kept: in memory, unless the host sets these.
+    // The cart's changes stay in the block at first, so that states, rewind and run-ahead can take them
+    // back, and are written a second later.
     static constexpr size_t SAVED = 256;
-    std::function<bool(const std::string &name, uint8_t *bytes)> find_saved;
+    enum class Found { NO, YES, FAILED }; // FAILED: there is something, which must not be replaced
+    std::function<Found(const std::string &name, uint8_t *bytes)> find_saved;
     std::function<bool(const std::string &name, const uint8_t *bytes)> keep_saved;
-    void store_now();     // keeps what the cart has saved, before closing it. Otherwise that takes a second.
+    void store_now();     // before closing
+    void forget_saves();  // the numbers are someone else's: drop them
 
     // For the cart-facing functions.
     static const char *save_name_error(const std::string &name); // null if PICO-8 takes it
@@ -115,12 +121,16 @@ private:
     void run_menu();
     void fail(const std::string &message);
     void change_cart();
+    struct Kept { Found found = Found::NO; uint8_t bytes[SAVED] = {}; };
+    Kept &kept(const std::string &name);
+    bool changed(const std::string &name, const uint8_t *bytes);
+    bool store(const std::string &name, const uint8_t *bytes);
+    void leave_save();
     void store_soon();
     void store_before(const char *block);
-    std::string m_kept_name;      // what is kept now, so that only changes are written
-    uint8_t m_kept[SAVED] = {};
-    uint64_t m_made_at = 0;       // when a name was first used, in ticks and cycles
-    uint32_t m_unkept = 0;        // ticks since the cart's numbers became different
+    std::map<std::string, Kept> m_kept;     // what the disk has, as far as we know
+    uint32_t m_since = 0, m_next = 0;       // ticks: when the first unwritten change was seen, and when writing is allowed
+    bool m_unwritten = false;
     Cart m_cart;
     Core *m_core;
     std::vector<const void *> m_static; // code and constants the heap points at

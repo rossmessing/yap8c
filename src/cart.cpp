@@ -2,12 +2,11 @@
 // The decompressors follow zepto8 by Sam Hocevar (WTFPL).
 #include "cart.h"
 #include "charset.h"
+#include "files.h"
 #include "lodepng.h"
 #include <algorithm>
 #include <cstring>
-#include <cstdio>
 #include <map>
-#include <sys/stat.h>
 
 namespace yap8c {
 
@@ -22,16 +21,7 @@ bool read_beside(const std::string &folder, const std::string &name, std::string
         if (name.compare(at, end - at, "..") == 0) return false;
         at = end + 1;
     }
-    const std::string path = folder + name;
-    struct stat about;
-    if (stat(path.c_str(), &about) || (about.st_mode & S_IFMT) != S_IFREG || about.st_size > 4 << 20) return false;
-    std::FILE *f = std::fopen(path.c_str(), "rb");
-    if (!f) return false;
-    data.resize(size_t(about.st_size));
-    data.resize(std::fread(&data[0], 1, data.size(), f));
-    const bool ok = !std::ferror(f);
-    std::fclose(f);
-    return ok;
+    return read_file(folder + name, data, 4 << 20) == Read::OK;
 }
 
 static constexpr size_t ROM = 0x8000, CODE = ROM - Cart::DATA;
@@ -138,7 +128,7 @@ static std::vector<std::string> split_lines(const std::string &s)
     return out;
 }
 
-static bool include(const std::string &line, const ReadFile &read, std::string &code, std::string &error)
+static bool include(const std::string &line, const ReadFile &read, std::string &code, size_t &total, std::string &error)
 {
     std::string file = line.substr(9);
     while (!file.empty() && std::isspace(uint8_t(file.back()))) file.pop_back();
@@ -149,13 +139,14 @@ static bool include(const std::string &line, const ReadFile &read, std::string &
     std::string data;
     Cart other;
     if (!read || !read(file, data)) { error = "missing file: " + file; return false; }
+    if ((total += data.size() + 1000) > 64 << 20) { error = "too many includes: " + file; return false; }
     if (!parse_cart(data, file, nullptr, other, error)) return false;
     std::string text = other.code;
-    for (; tab > 0; --tab) {
+    for (; tab > 0 && !text.empty(); --tab) {
         const size_t at = text.find("\n-->8");
         text = at == std::string::npos ? "" : text.substr(std::min(text.size(), text.find('\n', at + 1)));
     }
-    if (tab == 0) text = text.substr(0, text.find("\n-->8"));
+    if (tab >= 0) text = text.substr(0, text.find("\n-->8"));
     if (code.size() + text.size() > 8 << 20) { error = "too much code: " + file; return false; }
     code += text;
     if (code.empty() || code.back() != '\n') code += '\n';
@@ -173,11 +164,12 @@ static bool from_text(const std::string &data, const ReadFile &read, Cart &out, 
     for (int i = 0; i < 64; ++i) out.rom[0x3200 + i * 68 + 65] = i ? 16 : 1; // speed of an empty sound
     std::string section = plain ? "__lua__" : "";
     int row = 0;
+    size_t included = 0; // bytes
     for (const std::string &line : split_lines(data)) {
         if (!plain && line.size() > 4 && line[0] == '_' && line[1] == '_' && line.find_last_not_of("_abcdefghijklmnopqrstuvwxyz") == std::string::npos &&
             !line.compare(line.size() - 2, 2, "__")) { section = line; row = 0; continue; }
         if (section == "__lua__") {
-            if (!line.compare(0, 9, "#include ")) { if (!include(line, read, out.code, error)) return false; }
+            if (!line.compare(0, 9, "#include ")) { if (!include(line, read, out.code, included, error)) return false; }
             else out.code += from_utf8(line) + "\n";
             continue;
         }
@@ -218,8 +210,9 @@ bool parse_cart(const std::string &data, const std::string &name, const ReadFile
         std::vector<uint8_t> px;
         unsigned w = 0, h = 0;
         lodepng::State png;
+        png.decoder.read_text_chunks = 0;
         if (lodepng_inspect(&w, &h, &png, p, data.size()) || w != 160 || h != 205 || // before it is unpacked
-            lodepng::decode(px, w, h, p, data.size()) || w != 160 || h != 205) {
+            lodepng::decode(px, w, h, png, p, data.size()) || w != 160 || h != 205) {
             error = name + " is not a PICO-8 cartridge image";
             return false;
         }

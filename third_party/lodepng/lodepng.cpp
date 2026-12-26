@@ -1258,6 +1258,9 @@ static unsigned getTreeInflateDynamic(HuffmanTree* tree_ll, HuffmanTree* tree_d,
   return error;
 }
 
+/*yap8c: no part of a cart image unpacks to more, so a small file cannot fill the memory*/
+#define YAP8C_MAX_INFLATED (1u << 20)
+
 /*inflate a block with dynamic of fixed Huffman tree. btype must be 1 or 2.*/
 static unsigned inflateHuffmanBlock(ucvector* out, LodePNGBitReader* reader,
                                     unsigned btype) {
@@ -1277,7 +1280,7 @@ static unsigned inflateHuffmanBlock(ucvector* out, LodePNGBitReader* reader,
     ensureBits25(reader, 20); /* up to 15 for the huffman symbol, up to 5 for the length extra bits */
     code_ll = huffmanDecodeSymbol(reader, &tree_ll);
     if(code_ll <= 255) /*literal symbol*/ {
-      if(!ucvector_resize(out, out->size + 1)) ERROR_BREAK(83 /*alloc fail*/);
+      if(out->size > YAP8C_MAX_INFLATED || !ucvector_resize(out, out->size + 1)) ERROR_BREAK(83 /*alloc fail*/);
       out->data[out->size - 1] = (unsigned char)code_ll;
     } else if(code_ll >= FIRST_LENGTH_CODE_INDEX && code_ll <= LAST_LENGTH_CODE_INDEX) /*length code*/ {
       unsigned code_d, distance;
@@ -1318,7 +1321,7 @@ static unsigned inflateHuffmanBlock(ucvector* out, LodePNGBitReader* reader,
       if(distance > start) ERROR_BREAK(52); /*too long backward distance*/
       backward = start - distance;
 
-      if(!ucvector_resize(out, out->size + length)) ERROR_BREAK(83 /*alloc fail*/);
+      if(out->size > YAP8C_MAX_INFLATED || !ucvector_resize(out, out->size + length)) ERROR_BREAK(83 /*alloc fail*/);
       if(distance < length) {
         size_t forward;
         lodepng_memcpy(out->data + start, out->data + backward, distance);
@@ -1368,7 +1371,7 @@ static unsigned inflateNoCompression(ucvector* out, LodePNGBitReader* reader,
     return 21; /*error: NLEN is not one's complement of LEN*/
   }
 
-  if(!ucvector_resize(out, out->size + LEN)) return 83; /*alloc fail*/
+  if(out->size > YAP8C_MAX_INFLATED || !ucvector_resize(out, out->size + LEN)) return 83; /*alloc fail*/
 
   /*read the literal data: LEN bytes are now stored in the out buffer*/
   if(bytepos + LEN > size) return 23; /*error: reading outside of in buffer*/

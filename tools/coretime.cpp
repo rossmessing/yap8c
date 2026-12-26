@@ -16,7 +16,7 @@
 static int s_tick;
 static bool env(unsigned cmd, void *data)
 {
-    if (cmd == RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY || cmd == RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY) { *static_cast<const char **>(data) = "/tmp"; return true; }
+    if (cmd == RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY) { *static_cast<const char **>(data) = "/tmp"; return true; }
     if (cmd == RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY) { *static_cast<const char **>(data) = "/dev/null"; return true; } // or saves land beside the cart
     if (cmd == RETRO_ENVIRONMENT_GET_VARIABLE && std::getenv("SPREAD")) {
         retro_variable *v = static_cast<retro_variable *>(data);

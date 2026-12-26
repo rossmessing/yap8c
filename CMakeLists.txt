@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD 17)
 file(GLOB Z8LUA third_party/z8lua/*.c)
 set_source_files_properties(${Z8LUA} PROPERTIES LANGUAGE CXX)
 add_library(yap8c STATIC ${Z8LUA} src/arena.cpp src/machine.cpp src/relocate.cpp src/api.cpp
-  src/api_draw.cpp src/draw.cpp src/text.cpp src/cart.cpp src/sound.cpp third_party/lodepng/lodepng.cpp)
+  src/api_draw.cpp src/draw.cpp src/text.cpp src/cart.cpp src/files.cpp src/sound.cpp third_party/lodepng/lodepng.cpp)
 set_target_properties(yap8c PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(yap8c PUBLIC third_party/z8lua src third_party/lodepng)
 target_compile_definitions(yap8c PUBLIC LUA_USE_LONGJMP $<$<NOT:$<BOOL:${WIN32}>>:LUA_USE_ULONGJMP>)

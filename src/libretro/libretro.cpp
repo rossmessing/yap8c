@@ -1,6 +1,7 @@
 // yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
 // The RetroArch (libretro) side of yap8c.
 #include "libretro.h"
+#include "files.h"
 #include "machine.h"
 #include <algorithm>
 #include <cstdarg>
@@ -10,11 +11,11 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
-#include <sys/stat.h>
-#ifdef _WIN32
-#include <direct.h>
+#ifndef RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT // newer than our libretro.h
+#define RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT (72 | RETRO_ENVIRONMENT_EXPERIMENTAL)
+#define RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY 3
 #endif
-#ifndef RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX // newer than our libretro.h
+#ifndef RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX
 #define RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX (82 | RETRO_ENVIRONMENT_EXPERIMENTAL)
 #endif
 using namespace yap8c;
@@ -56,57 +57,96 @@ static void show(const std::string &text)
 
 static std::string s_saves;  // the folder, with a slash
 static bool s_complained;
+static bool s_copy;          // RetroArch's second instance, which only plays ahead: it never writes
+static bool s_guest;         // the numbers came from someone else's game, in netplay
 
-static std::string save_path(const std::string &name) { return s_saves + name + ".p8d.txt"; }
-
-static void make_folder(const std::string &path)
+static std::string save_path(const std::string &name)
 {
 #ifdef _WIN32
-    _mkdir(path.c_str());
-#else
-    mkdir(path.c_str(), 0777);
+    // Windows keeps these for itself, whatever comes after the dot.
+    const std::string n = name.substr(0, 3);
+    if ((name.size() == 3 && (n == "con" || n == "prn" || n == "aux" || n == "nul")) ||
+        (name.size() == 4 && (n == "com" || n == "lpt") && name[3] >= '0' && name[3] <= '9')) return s_saves + "$" + name + ".p8d.txt";
 #endif
+    return s_saves + name + ".p8d.txt";
 }
 
-// 64 numbers of eight hex digits, eight on a line.
-static bool find_saved(const std::string &name, uint8_t *bytes)
+// 64 numbers of eight hex digits, eight on a line. Returns how many there were.
+static size_t from_text(const std::string &text, uint8_t *bytes)
 {
-    std::FILE *f = std::fopen(save_path(name).c_str(), "rb");
-    if (!f) return false;
-    for (size_t i = 0; i < Machine::SAVED; i += 4) {
-        unsigned v;
-        if (std::fscanf(f, "%8x", &v) != 1) break;
-        for (int b = 0; b < 4; ++b) bytes[i + b] = uint8_t(v >> 8 * b);
+    size_t digits = 0;
+    uint32_t v = 0;
+    for (char ch : text) {
+        const int d = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
+        if (d < 0) { if (std::strchr(" \t\r\n", ch) && ch) continue; break; }
+        v = v << 4 | uint32_t(d);
+        if (++digits % 8) continue;
+        for (int b = 0; b < 4; ++b) bytes[digits / 2 - 4 + size_t(b)] = uint8_t(v >> 8 * b);
+        if (digits == Machine::SAVED * 2) break;
     }
-    std::fclose(f);
-    return true;
+    return digits / 8;
 }
 
-// Written beside the old file first, so that a flat battery can't leave half a file.
-static bool keep_saved(const std::string &name, const uint8_t *bytes)
+static std::string to_text(const uint8_t *bytes)
 {
-    unsigned player = 0;
-    if (s_env(RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX, &player) && player) return true; // the host's saves, not ours
     std::string text;
     for (size_t i = 0; i < Machine::SAVED; i += 4) {
         char hex[12];
         std::snprintf(hex, sizeof hex, "%02x%02x%02x%02x%s", bytes[i + 3], bytes[i + 2], bytes[i + 1], bytes[i], i % 32 == 28 ? "\n" : "");
         text += hex;
     }
-    make_folder(s_saves.substr(0, s_saves.size() - 1));
-    const std::string path = save_path(name), part = path + ".part";
-    bool ok = false;
-    if (std::FILE *f = std::fopen(part.c_str(), "wb")) {
-        ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
-        ok &= !std::fclose(f);
-#ifdef _WIN32
-        if (ok) std::remove(path.c_str()); // or rename() fails
-#endif
-        ok = ok && !std::rename(part.c_str(), path.c_str());
-        if (!ok) std::remove(part.c_str());
+    return text;
+}
+
+static Machine::Found find_saved(const std::string &name, uint8_t *bytes)
+{
+    std::string text;
+    const std::string path = save_path(name);
+    switch (read_file(path, text, 1 << 16)) {
+    case Read::NONE: return Machine::Found::NO;
+    case Read::FAILED:
+        if (!s_copy) show("Can't read the save " + path + ". It is left alone, and this game's progress is not saved");
+        return Machine::Found::FAILED;
+    case Read::OK: break;
     }
+    const size_t n = from_text(text, bytes);
+    if (n == Machine::SAVED / 4) return Machine::Found::YES;
+    // Damaged. The game gets what is left, and the file is put aside.
+    if (s_copy) return n ? Machine::Found::YES : Machine::Found::NO;
+    if (!move_file(path, path + ".damaged")) {
+        show("The save " + path + " is damaged. It is left alone, and this game's progress is not saved");
+        return Machine::Found::FAILED;
+    }
+    show("The save " + path + " was damaged. It is now called " + name + ".p8d.txt.damaged, and the game goes on with what could be read");
+    if (!n) return Machine::Found::NO;
+    write_file(path, to_text(bytes));
+    return Machine::Found::YES;
+}
+
+static bool keep_saved(const std::string &name, const uint8_t *bytes)
+{
+    if (s_copy || s_guest) return false;
+    make_folder(s_saves.substr(0, s_saves.size() - 1));
+    const bool ok = write_file(save_path(name), to_text(bytes));
     if (!ok && !s_complained) { s_complained = true; show("Can't write saves to " + s_saves); }
     return ok;
+}
+
+// A guest's machine is given the host's saved numbers along with everything else. They must not
+// replace the guest's own, and stay the host's after leaving. So nothing is written until a restart.
+static void look_for_host(bool ours, bool state)
+{
+    if (s_guest) return;
+    bool guest;
+    unsigned player = 0;
+    int context = 0;
+    if (s_env(RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX, &player)) guest = player != 0;
+    // Older versions of RetroArch don't say who is the host, so there neither side saves.
+    else guest = state && s_env(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) && context == RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY;
+    if (!guest) return;
+    if (ours) s_machine->store_now(); // until here
+    s_guest = true;
+    show("Netplay: progress is not saved until you restart the game");
 }
 
 // Early versions kept saves in RetroArch's .srm file: four times a number made from the name, and the
@@ -115,15 +155,13 @@ static bool find_old_saved(const std::string &name, const std::string &srm, uint
 {
     uint32_t id = 2166136261u;
     for (char c : name) id = (id ^ uint8_t(c)) * 16777619u;
-    uint8_t all[4][4 + Machine::SAVED];
-    std::FILE *f = std::fopen(srm.c_str(), "rb");
-    if (!f) return false;
-    const bool whole = std::fread(all, 1, sizeof all, f) == sizeof all && std::fgetc(f) == EOF;
-    std::fclose(f);
-    for (int i = 0; whole && i < 4; ++i) {
+    const size_t slot = 4 + Machine::SAVED;
+    std::string all;
+    if (read_file(srm, all, 4 * slot) != Read::OK || all.size() != 4 * slot) return false;
+    for (size_t i = 0; i < 4; ++i) {
         uint32_t is;
-        std::memcpy(&is, all[i], 4);
-        if (is == id) { std::memcpy(bytes, all[i] + 4, Machine::SAVED); return true; }
+        std::memcpy(&is, &all[i * slot], 4);
+        if (is == id) { std::memcpy(bytes, &all[i * slot + 4], Machine::SAVED); return true; }
     }
     return false;
 }
@@ -137,13 +175,13 @@ static void set_up_saves(const std::string &folder, const std::string &file)
     // RetroArch can already have sorted saves into a folder for each core.
     const bool ours = base.substr(slash == std::string::npos ? 0 : slash + 1) == "yap8c";
     s_saves = base + (ours ? "/" : "/yap8c/");
-    s_complained = false;
+    s_complained = s_copy = s_guest = false;
     const std::string srm = base + "/" + file.substr(0, file.find_last_of('.')) + ".srm";
     s_machine->find_saved = [srm](const std::string &name, uint8_t *bytes) {
-        if (find_saved(name, bytes)) return true;
-        if (!find_old_saved(name, srm, bytes)) return false;
+        const Machine::Found found = find_saved(name, bytes);
+        if (found != Machine::Found::NO || !find_old_saved(name, srm, bytes)) return found;
         keep_saved(name, bytes);
-        return true;
+        return Machine::Found::YES;
     };
     s_machine->keep_saved = keep_saved;
 }
@@ -315,7 +353,9 @@ void retro_unload_game()
 void retro_reset()
 {
     if (!s_machine) return;
+    if (s_guest) s_machine->forget_saves();
     s_machine->load(*s_cart);
+    s_guest = false;
     s_machine->set_boost(s_boost);
     s_machine->set_spread(s_spread);
 }
@@ -328,6 +368,10 @@ void retro_run()
     if (s_env(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &changed) && changed) read_options();
     if (c.boost != s_boost) s_machine->set_boost(s_boost); // a loaded state may carry another speed
     s_machine->set_spread(s_spread);
+
+    int shown = 0;
+    if (s_env(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &shown) && shown & 8) s_copy = true; // only the second instance never has sound
+    look_for_host(true, false);
 
     s_poll();
     // PICO-8's button order
@@ -377,6 +421,7 @@ size_t retro_serialize_size()
 bool retro_serialize(void *out, size_t size)
 {
     if (!s_machine) return false;
+    look_for_host(true, true);
     const size_t n = s_machine->save(out, size);
     if (!n) return false;
     std::memset(static_cast<char *>(out) + n, 0, size - n);
@@ -386,7 +431,10 @@ bool retro_serialize(void *out, size_t size)
 bool retro_unserialize(const void *in, size_t size)
 {
     if (!s_machine) return false;
-    if (s_machine->restore(in, size)) return true;
+    if (s_machine->restore(in, size)) {
+        look_for_host(false, true); // after restore(), which writes our own progress first
+        return true;
+    }
     show(Machine::other_version(in, size) ? "This save state is from another version of yap8c and can't be loaded" : "This save state is damaged and can't be loaded");
     return false;
 }

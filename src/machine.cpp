@@ -51,7 +51,7 @@ struct Header {
 static uint32_t layout()
 {
     // The first number is a revision: raise it when saved tables or fields change their meaning.
-    const uint32_t sizes[] = {7, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
+    const uint32_t sizes[] = {8, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
                               sizeof(TValue), sizeof(Node), sizeof(Proto), sizeof(CallInfo), OP_EXTRAARG,
                               // sizes alone can stay the same when a field is added
                               offsetof(Core, ticks), offsetof(Core, looped), offsetof(Core, saving), offsetof(Core, held), offsetof(Core, mouse_x), offsetof(Core, name),
@@ -84,14 +84,13 @@ static void free_block(void *p)
 
 Machine::Machine() : m_core(new_block())
 {
-    using Kept = std::map<std::string, std::vector<uint8_t>>;
-    const auto kept = std::make_shared<Kept>();
-    find_saved = [kept](const std::string &name, uint8_t *bytes) {
-        const auto at = kept->find(name);
-        if (at != kept->end()) std::copy(at->second.begin(), at->second.end(), bytes);
-        return at != kept->end();
+    const auto all = std::make_shared<std::map<std::string, std::vector<uint8_t>>>();
+    find_saved = [all](const std::string &name, uint8_t *bytes) {
+        const auto at = all->find(name);
+        if (at != all->end()) std::copy(at->second.begin(), at->second.end(), bytes);
+        return at != all->end() ? Found::YES : Found::NO;
     };
-    keep_saved = [kept](const std::string &name, const uint8_t *bytes) { (*kept)[name].assign(bytes, bytes + SAVED); return true; };
+    keep_saved = [all](const std::string &name, const uint8_t *bytes) { (*all)[name].assign(bytes, bytes + SAVED); return true; };
     boot();
 }
 Machine::~Machine() { free_block(m_core); }
@@ -143,10 +142,15 @@ bool Machine::load(const Cart &cart, const std::string &param, const std::string
     uint8_t input[8];
     std::memcpy(input, c.input, 8);
     if (&cart != &m_cart) m_cart = cart;
+    leave_save();
     store_now();
-    m_made_at = 0;
+    m_next = 0;
+    const uint32_t waiting = c.waiting; // only what could not be written
+    const std::vector<uint8_t> left(reinterpret_cast<uint8_t *>(c.left), reinterpret_cast<uint8_t *>(c.left + 4));
     error.clear();
     boot();
+    c.waiting = waiting;
+    std::copy(left.begin(), left.end(), reinterpret_cast<uint8_t *>(c.left));
     c.boost = boost;
     c.spread = spread;
     std::memcpy(c.input, input, 8);
@@ -198,66 +202,125 @@ const char *Machine::save_name_error(const std::string &name)
     return nullptr;
 }
 
+Machine::Kept &Machine::kept(const std::string &name)
+{
+    const auto at = m_kept.find(name);
+    if (at != m_kept.end()) return at->second;
+    Kept &k = m_kept[name];
+    k.found = find_saved(name, k.bytes);
+    return k;
+}
+
+// PICO-8 makes the file when a name is first used, so a missing one counts as changed.
+bool Machine::changed(const std::string &name, const uint8_t *bytes)
+{
+    const Kept &k = kept(name);
+    return k.found == Found::NO || std::memcmp(k.bytes, bytes, SAVED);
+}
+
+bool Machine::store(const std::string &name, const uint8_t *bytes)
+{
+    if (!changed(name, bytes)) return true;
+    Kept &k = kept(name);
+    if (k.found == Found::FAILED || !keep_saved(name, bytes)) return false;
+    k.found = Found::YES;
+    std::memcpy(k.bytes, bytes, SAVED);
+    return true;
+}
+
+// The cart goes on to another name, or ends. What is not on the disk yet waits in the block.
+void Machine::leave_save()
+{
+    Core &c = *m_core;
+    if (c.saving && changed(c.save_name, c.ram + 0x5e00)) {
+        const uint32_t room = sizeof c.left / sizeof *c.left;
+        if (c.waiting == room) { // rare: write the oldest right away
+            store(c.left[0].name, c.left[0].bytes);
+            std::memmove(&c.left[0], &c.left[1], sizeof *c.left * (room - 1));
+            --c.waiting;
+        }
+        auto &to = c.left[c.waiting++];
+        std::memcpy(to.name, c.save_name, sizeof to.name);
+        std::memcpy(to.bytes, c.ram + 0x5e00, SAVED);
+    }
+    c.saving = 0;
+}
+
 bool Machine::open_save(const std::string &name)
 {
     Core &c = *m_core;
-    store_now(); // a cart may switch between names
-    m_kept_name = name;
-    std::memset(m_kept, 0, SAVED);
-    bool known = find_saved(name, m_kept);
-    const uint64_t now = uint64_t(c.ticks) << 32 | cycles();
-    if (!known) {
-        keep_saved(name, m_kept); // PICO-8 has the file from here on as well
-        m_made_at = now;
+    if (c.saving && name == c.save_name) return true;
+    leave_save();
+    bool known = true;
+    uint32_t i = 0;
+    while (i < c.waiting && name != c.left[i].name) ++i;
+    if (i < c.waiting) {
+        std::memcpy(c.ram + 0x5e00, c.left[i].bytes, SAVED);
+        std::memmove(&c.left[i], &c.left[i + 1], sizeof *c.left * (c.waiting - i - 1));
+        --c.waiting;
     }
-    else if (m_made_at == now) known = false; // run-ahead plays this moment more than once
-    std::memcpy(c.ram + 0x5e00, m_kept, SAVED);
+    else {
+        m_kept.erase(name); // look again
+        const Kept &k = kept(name);
+        known = k.found != Found::NO;
+        std::memcpy(c.ram + 0x5e00, k.bytes, SAVED);
+    }
     std::memset(c.save_name, 0, sizeof c.save_name);
     std::memcpy(c.save_name, name.data(), std::min(name.size(), sizeof c.save_name - 1));
     c.saving = 1;
-    m_unkept = 0;
     return known;
 }
 
 void Machine::store_now()
 {
-    const Core &c = *m_core;
-    if (!c.saving) return;
-    if (m_kept_name != c.save_name) { // came with a loaded state
-        m_kept_name = c.save_name;
-        std::memset(m_kept, 0, SAVED);
-        find_saved(m_kept_name, m_kept);
+    Core &c = *m_core;
+    for (uint32_t i = 0; i < c.waiting; ) {
+        if (!store(c.left[i].name, c.left[i].bytes)) { ++i; continue; }
+        std::memmove(&c.left[i], &c.left[i + 1], sizeof *c.left * (c.waiting - i - 1));
+        --c.waiting;
     }
-    m_unkept = 0;
-    if (std::memcmp(m_kept, c.ram + 0x5e00, SAVED) && keep_saved(m_kept_name, c.ram + 0x5e00)) std::memcpy(m_kept, c.ram + 0x5e00, SAVED);
+    if (c.saving) store(c.save_name, c.ram + 0x5e00);
+    m_unwritten = false;
 }
 
-// Once a second at most, as some carts change their numbers all the time, and so does rewinding.
+void Machine::forget_saves()
+{
+    m_core->saving = m_core->waiting = 0;
+    m_unwritten = false;
+}
+
+// A second after a change, and then every five at most: some carts change their numbers all the
+// time, and writing takes a good part of a frame on some devices. Counted in the cart's own ticks,
+// which run-ahead and rewind turn back.
 void Machine::store_soon()
 {
     const Core &c = *m_core;
-    if (!c.saving) return;
-    if (m_kept_name == c.save_name && !std::memcmp(m_kept, c.ram + 0x5e00, SAVED)) m_unkept = 0;
-    else if (++m_unkept >= 60) store_now();
+    if (!c.waiting && !(c.saving && changed(c.save_name, c.ram + 0x5e00))) { m_unwritten = false; return; }
+    if (!m_unwritten || c.ticks < m_since) { m_unwritten = true; m_since = c.ticks; }
+    m_next = std::min(m_next, c.ticks + 300);
+    if (c.ticks - m_since < 60 || c.ticks < m_next) return;
+    store_now();
+    m_next = c.ticks + 300;
 }
 
-// A state is about to replace the block. If it belongs to other saved numbers, these are kept first.
-// Not for a small step back, by run-ahead or rewind: that takes back what was saved since.
+// A state is about to replace the block. The game's progress so far may be under other names than
+// the state's, so it is written first. A small step back, by run-ahead or rewind, takes it back.
 void Machine::store_before(const char *block)
 {
-    uint32_t saving, ticks;
-    char name[sizeof m_core->save_name];
+    uint32_t ticks;
     std::memcpy(&ticks, block + offsetof(Core, ticks), sizeof ticks);
     if (m_core->ticks - ticks < 30) return;
-    std::memcpy(&saving, block + offsetof(Core, saving), sizeof saving);
-    std::memcpy(name, block + offsetof(Core, save_name), sizeof name);
-    if (!saving || std::memcmp(name, m_core->save_name, sizeof name)) store_now();
+    store_now();
+    m_next = 0;
 }
 
 void Machine::type(int c)
 {
     if (c >= 'A' && c <= 'Z') c += 128 - 'A'; // shifted letters are PICO-8's symbols
-    if (c > 0 && c < 256 && m_core->typed_count < sizeof m_core->typed) m_core->typed[m_core->typed_count++] = char(c);
+    if (c <= 0 || c > 255) return;
+    Core &k = *m_core;
+    if (k.typed_count == sizeof k.typed) std::memmove(k.typed, k.typed + 1, --k.typed_count); // the newest matter
+    k.typed[k.typed_count++] = char(c);
 }
 
 void Machine::sample(bool clock)
@@ -600,12 +663,17 @@ bool Machine::restore(const void *in, size_t size)
     std::memcpy(static_cast<void *>(&arena), block, sizeof arena);
     if (arena.high != h.used) return false;
 
-    // This becomes the name of a file.
-    uint32_t saving;
+    // These become the names of files.
+    uint32_t saving, waiting;
     char name[sizeof m_core->save_name];
+    auto good = [&](size_t at) {
+        std::memcpy(name, block + at, sizeof name);
+        return !name[sizeof name - 1] && !save_name_error(name);
+    };
     std::memcpy(&saving, block + offsetof(Core, saving), sizeof saving);
-    std::memcpy(name, block + offsetof(Core, save_name), sizeof name);
-    if (saving && (name[sizeof name - 1] || save_name_error(name))) return false;
+    std::memcpy(&waiting, block + offsetof(Core, waiting), sizeof waiting);
+    if (saving > 1 || waiting > 4 || (saving && !good(offsetof(Core, save_name)))) return false;
+    for (size_t i = 0; i < waiting; ++i) if (!good(offsetof(Core, left) + i * sizeof *m_core->left)) return false;
 
     // Same block, same code: rewind, run-ahead and netplay all land here.
     if (h.address == reinterpret_cast<uintptr_t>(m_core) && !std::memcmp(p, m_static.data(), statics)) {
