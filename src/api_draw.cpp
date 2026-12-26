@@ -16,9 +16,11 @@ static Core &core() { return machine_of(nullptr)->core(); }
 static uint8_t *ram() { return core().ram; }
 static void charge(lua_State *L, int cycles) { G(L)->cpu += uint32_t(cycles); }
 static bool given(lua_State *L, int i) { return !lua_isnoneornil(L, i); }
+// Most functions count their arguments: a nil that is passed means 0, not the default.
+static bool passed(lua_State *L, int i) { return i <= lua_gettop(L); }
 static int32_t bits(lua_State *L, int i) { return lua_tonumber(L, i).bits(); }
 static int integer(lua_State *L, int i, int otherwise = 0) { return given(L, i) ? bits(L, i) >> 16 : otherwise; }
-static Ink ink(lua_State *L, Draw &d, int i) { return given(L, i) ? d.ink(bits(L, i)) : d.ink(); }
+static Ink ink(lua_State *L, Draw &d, int i) { return passed(L, i) ? d.ink(bits(L, i)) : d.ink(); }
 static void push_bits(lua_State *L, int32_t v) { lua_pushnumber(L, z8::fix32::frombits(v)); }
 
 // ---- shapes ----
@@ -27,6 +29,7 @@ static int g_cls(lua_State *L) { charge(L, Draw(ram()).cls(integer(L, 1))); retu
 
 static int g_pset(lua_State *L)
 {
+    if (!passed(L, 2)) return 0;
     Draw d(ram());
     const Ink k = ink(L, d, 3);
     d.dot(d.across(integer(L, 1)), d.down(integer(L, 2)), k);
@@ -62,7 +65,7 @@ template<int (Draw::*SHAPE)(int, int, int, const Ink &)> static int g_round(lua_
 {
     Draw d(ram());
     const Ink k = ink(L, d, 4);
-    charge(L, (d.*SHAPE)(d.across(integer(L, 1)), d.down(integer(L, 2)), integer(L, 3, 4), k));
+    charge(L, (d.*SHAPE)(d.across(integer(L, 1)), d.down(integer(L, 2)), passed(L, 3) ? integer(L, 3) : 4, k));
     return 0;
 }
 
@@ -74,12 +77,12 @@ static int g_line(lua_State *L)
     auto get = [&](int at) { return int16_t(r[at] | r[at + 1] << 8); };
     int ax, ay, bx, by;
     Ink k;
-    if (!given(L, 1) || !given(L, 2)) { // line() or line(colour): start again somewhere else
+    if (!passed(L, 2)) { // line() or line(colour): start again somewhere else
         ink(L, d, 1);
         r[0x5f35] |= 1;
         return 0;
     }
-    if (!given(L, 3) || !given(L, 4)) {
+    if (!passed(L, 4)) {
         ax = get(0x5f3c); ay = get(0x5f3e); bx = integer(L, 1); by = integer(L, 2);
         k = ink(L, d, 3);
         if (r[0x5f35] & 1) {
@@ -138,7 +141,7 @@ static int g_tline(lua_State *L)
 {
     Draw d(ram());
     charge(L, d.tline(d.across(integer(L, 1)), d.down(integer(L, 2)), d.across(integer(L, 3)), d.down(integer(L, 4)),
-                      bits(L, 5), bits(L, 6), given(L, 7) ? bits(L, 7) : 0x2000, bits(L, 8), integer(L, 9)));
+                      bits(L, 5), bits(L, 6), passed(L, 7) ? bits(L, 7) : 0x2000, bits(L, 8), integer(L, 9)));
     return 0;
 }
 
@@ -171,7 +174,7 @@ static int g_sset(lua_State *L)
 {
     const Draw d(ram());
     const int x = integer(L, 1), y = integer(L, 2);
-    const int c = integer(L, 3, ram()[0x5f25]) & 15; // the palette plays no part here
+    const int c = (passed(L, 3) ? integer(L, 3) : ram()[0x5f25]) & 15; // the palette plays no part here
     if ((x | y) & ~127) return 0;
     uint8_t &b = d.sheet[y * 64 + x / 2];
     b = x & 1 ? uint8_t((b & 15) | c << 4) : uint8_t((b & 0xf0) | c);
@@ -181,7 +184,8 @@ static int g_sset(lua_State *L)
 static int g_fget(lua_State *L)
 {
     const int n = integer(L, 1), v = n >= 0 && n < 256 ? ram()[0x3000 + n] : 0;
-    if (given(L, 2)) lua_pushboolean(L, v >> (integer(L, 2) & 7) & 1);
+    if (!passed(L, 1)) return 0;
+    if (passed(L, 2)) lua_pushboolean(L, v >> (integer(L, 2) & 7) & 1);
     else lua_pushinteger(L, v);
     return 1;
 }
@@ -189,7 +193,7 @@ static int g_fget(lua_State *L)
 static int g_fset(lua_State *L)
 {
     const int n = integer(L, 1);
-    if (n < 0 || n > 255 || !given(L, 2)) return 0;
+    if (n < 0 || n > 255 || !passed(L, 2)) return 0;
     uint8_t &v = ram()[0x3000 + n];
     const int b = 1 << (integer(L, 2) & 7);
     if (lua_isnone(L, 3)) v = uint8_t(integer(L, 2));
@@ -215,7 +219,7 @@ static int g_clip(lua_State *L)
     uint8_t *r = ram() + 0x5f20;
     const uint8_t was[4] = {r[0], r[1], r[2], r[3]};
     int x0 = 0, y0 = 0, x1 = 128, y1 = 128;
-    if (given(L, 1)) {
+    if (passed(L, 4)) {
         const int x = integer(L, 1), y = integer(L, 2), w = integer(L, 3), h = integer(L, 4);
         if (lua_toboolean(L, 5)) { x0 = was[0]; y0 = was[1]; x1 = was[2]; y1 = was[3]; }
         auto within = [](int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; };
@@ -233,7 +237,7 @@ static int g_clip(lua_State *L)
 static int g_color(lua_State *L)
 {
     const int was = ram()[0x5f25];
-    if (given(L, 1)) Draw(ram()).ink(bits(L, 1));
+    if (passed(L, 1)) Draw(ram()).ink(bits(L, 1));
     else ram()[0x5f25] = 6;
     lua_pushinteger(L, was);
     return 1;
@@ -245,7 +249,7 @@ static int g_cursor(lua_State *L)
     const int x = r[0x5f26], y = r[0x5f27], c = r[0x5f25];
     r[0x5f26] = r[0x5f24] = uint8_t(integer(L, 1));
     r[0x5f27] = uint8_t(integer(L, 2));
-    if (given(L, 3)) Draw(r).ink(bits(L, 3));
+    if (passed(L, 3)) Draw(r).ink(bits(L, 3));
     lua_pushinteger(L, x);
     lua_pushinteger(L, y);
     lua_pushinteger(L, c);
@@ -266,10 +270,11 @@ static int g_fillp(lua_State *L)
 
 static int set_colour(int c0, int c1, int p)
 {
+    if (p < 0 || p > 2) return 0;
     uint8_t &v = ram()[(p == 1 ? 0x5f10 : p == 2 ? 0x5f60 : 0x5f00) + (c0 & 15)];
     const int was = v;
-    v = uint8_t(p == 1 || p == 2 ? c1 : (v & 0x10) | (c1 & 15));
-    return p == 1 || p == 2 ? was : was & 15;
+    v = uint8_t(p ? c1 : (v & 0x10) | (c1 & 15));
+    return p ? was : was & 15;
 }
 
 static int g_pal(lua_State *L)
@@ -282,13 +287,16 @@ static int g_pal(lua_State *L)
         }
         return 0;
     }
-    if (!given(L, 1)) {
-        uint8_t fresh[0x6000], *r = ram();
-        std::memcpy(fresh + 0x5f00, r + 0x5f00, 0x80);
-        reset_draw_state(fresh);
-        std::memcpy(r + 0x5f00, fresh + 0x5f00, 0x20);
-        std::memcpy(r + 0x5f60, fresh + 0x5f60, 0x10);
-        r[0x5f31] = r[0x5f32] = r[0x5f33] = 0;
+    if (!passed(L, 2)) {
+        // pal(0), pal(1) and pal(2) reset one palette; pal(), pal(-1) and things like pal"" reset them all.
+        static const uint8_t second[16] = {0x00, 0x01, 0x12, 0x13, 0x24, 0x15, 0xd6, 0x67, 0x48, 0x49, 0x9a, 0x3b, 0xdc, 0x5d, 0x8e, 0xef};
+        const int which = lua_type(L, 1) == LUA_TNUMBER ? integer(L, 1) : -1;
+        uint8_t *r = ram() + 0x5f00;
+        for (int i = 0; i < 16; ++i) {
+            if (which == 0 || which == -1) r[i] = uint8_t(i ? i : 0x10);
+            if (which == 1 || which == -1) r[0x10 + i] = uint8_t(i);
+            if (which == 2 || which == -1) r[0x60 + i] = second[i];
+        }
         return 0;
     }
     lua_pushinteger(L, set_colour(integer(L, 1), integer(L, 2), integer(L, 3)));
@@ -298,13 +306,13 @@ static int g_pal(lua_State *L)
 static int g_palt(lua_State *L)
 {
     uint8_t *r = ram() + 0x5f00;
-    if (given(L, 1) && !lua_isnone(L, 2)) {
+    if (passed(L, 2)) {
         uint8_t &v = r[integer(L, 1) & 15];
         lua_pushboolean(L, v & 0x10);
         v = uint8_t((v & 15) | (lua_toboolean(L, 2) ? 0x10 : 0));
         return 1;
     }
-    const int want = given(L, 1) ? integer(L, 1) : 0x8000;
+    const int want = passed(L, 1) ? integer(L, 1) : 0x8000;
     int was = 0;
     for (int i = 0; i < 16; ++i) {
         was |= (r[i] >> 4 & 1) << (15 - i);
@@ -340,7 +348,7 @@ static int g_print(lua_State *L)
     size_t n;
     const char *s = shown_as(L, 1, tmp, n);
     Draw d(ram());
-    const bool placed = given(L, 3);
+    const bool placed = passed(L, 3);
     ink(L, d, placed ? 4 : 2);
     int x, y;
     charge(L, d.print(s, n, placed, integer(L, 2), integer(L, 3), x, y, &core().sound));
@@ -349,8 +357,18 @@ static int g_print(lua_State *L)
     return 2;
 }
 
+static int s_trace(lua_State *L) // ([thread, [message, [level]]])
+{
+    lua_State *of = lua_isthread(L, 1) ? lua_tothread(L, 1) : L;
+    const int k = of == L ? 0 : 1;
+    charge(L, 94);
+    luaL_traceback(L, of, lua_tostring(L, k + 1), of == L ? 1 : 0);
+    return 1;
+}
+
 static int s_printh(lua_State *L)
 {
+    charge(L, 74);
     char tmp[32];
     size_t n;
     const char *s = shown_as(L, 1, tmp, n);
@@ -607,8 +625,10 @@ int api_flip(lua_State *L) // the loop's own flip
 {
     Core &c = core();
     // PICO-8 draws half as often once an update and a draw don't fit in one frame.
-    c.steps = G(L)->cpu - c.mark > machine_of(L)->budget() ? 2 : 1;
-    c.stepped = 0;
+    const bool last = G(L)->cpu - c.mark > machine_of(L)->budget(), slow = c.flips ? c.heavy : last;
+    c.steps = slow || c.again ? 2 : 1;
+    c.again = slow && last; // a slow frame counts twice
+    c.stepped = c.flips = 0;
     G(L)->preempting = 0;
     return lua_yield(L, 0);
 }
@@ -616,7 +636,8 @@ int api_flip(lua_State *L) // the loop's own flip
 static int s_flip(lua_State *L) // the cart's flip()
 {
     Core &c = core();
-    c.stepped = 0;
+    // Inside _update and _draw only the work before the first flip decides how often to draw.
+    if (c.stepped) { if (!c.flips++) c.heavy = G(L)->cpu - c.mark > machine_of(L)->budget(); }
     c.steps = 1;
     c.request = FLIPPED;
     G(L)->preempting = 0;
@@ -643,7 +664,7 @@ static const luaL_Reg functions[] = {
     {"run", s_run}, {"load", s_load}, {"stop", s_stop}, {"extcmd", s_extcmd}, {"reset", s_reset}, {"menuitem", s_menuitem},
     {"time", s_time}, {"t", s_time}, {"stat", s_stat}, {"flip", s_flip}, {"_set_fps", s_set_fps},
     {"sfx", s_sfx}, {"music", s_music}, {"serial", s_serial},
-    {"holdframe", s_nothing}, {"trace", s_nothing}, {"_update_buttons", s_nothing}, {"_startframe", s_nothing}, {"_set_mainloop_exists", s_nothing},
+    {"holdframe", s_nothing}, {"trace", s_trace}, {"_update_buttons", s_nothing}, {"_startframe", s_nothing}, {"_set_mainloop_exists", s_nothing},
     {nullptr, nullptr}
 };
 

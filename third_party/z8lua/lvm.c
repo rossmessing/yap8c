@@ -108,7 +108,10 @@ void luaV_gettable (lua_State *L, const TValue *t, TValue *key, StkId val) {
   if (ttisstring(t)) {
     const char *s = svalue(t);
     size_t ls = tsvalue(t)->len;
-    int k = cast_int(nvalue(key));
+    TValue n;  /* yap8c: s["2"] works, and s.x is nil */
+    const TValue *num = luaV_tonumber(key, &n);
+    if (num == NULL) { setnilvalue(val); return; }
+    int k = cast_int(nvalue(num));
     size_t idx = k > 0 ? k - 1 : ls + k;
     if (idx >= ls)
       setnilvalue(val);
@@ -214,12 +217,12 @@ static int call_orderTM (lua_State *L, const TValue *p1, const TValue *p2,
 }
 
 
-#define PEEK(ram, address) (ram && (address < 0x8000) ? ram[address] : 0)
+#define PEEK(ram, address) (ram ? ram[(address) & 0xffff] : 0)  /* yap8c: all 64k can be read */
 
 lua_Number luaV_peek(struct lua_State *L, lua_Number a, int count)
 {
   unsigned char const *p = G(L)->pico8memory;
-  int address = int(a) & 0x7fff;
+  int address = int(a);
   uint32_t ret = 0;
   switch (count) {
     case 4:
@@ -866,8 +869,17 @@ void luaV_execute (lua_State *L) {
           luaG_runerror(L, LUA_QL("for") " limit must be a number");
         else if (!tonumber(pstep, ra+2))
           luaG_runerror(L, LUA_QL("for") " step must be a number");
-        setnvalue(ra, luai_numsub(L, nvalue(ra), nvalue(pstep)));
-        ci->u.l.savedpc += GETARG_sBx(i);
+        /* yap8c: test the first pass here. Stepping back first would wrap round when
+        ** the loop starts near -32768. A step of 0 never runs. */
+        lua_Number first = nvalue(ra);
+        lua_Number step = nvalue(pstep);
+        g->cpu += yap8c_opcost[OP_FORLOOP];
+        if (luai_numlt(L, 0, step) ? luai_numle(L, first, nvalue(plimit))
+                                   : luai_numlt(L, step, 0) && luai_numle(L, nvalue(plimit), first)) {
+          setnvalue(ra+3, first);
+        }
+        else
+          ci->u.l.savedpc += GETARG_sBx(i) + 1;  /* over the body and FORLOOP */
       )
       vmcasenb(OP_TFORCALL,
         StkId cb = ra + 3;  /* call base */

@@ -180,7 +180,20 @@ struct fix32
     static inline fix32 ceil(fix32 x) { return -floor(-x); }
     static inline fix32 floor(fix32 x) { return frombits(x.m_bits & 0xffff'0000); }
 
-    static fix32 pow(fix32 x, fix32 y) { return fix32(std::pow(double(x), double(y))); }
+    // yap8c: as PICO-8 does it, step by step in fixed point: whole powers by squaring,
+    // then one square root for every bit of the fraction.
+    static fix32 pow(fix32 x, fix32 y)
+    {
+        if (y.bits() < 0) { x = fix32(1) / x; y = -y; }
+        const uint32_t e = uint32_t(y.bits());
+        fix32 r(1), q = x;
+        for (uint32_t n = e >> 16; n; n >>= 1) { if (n & 1) r = r * q; q = q * q; }
+        for (uint32_t f = e & 0xffff; f; f = f << 1 & 0xffff) {
+            x = frombits(x.bits() > 0 ? int32_t(std::sqrt(double(int64_t(x.bits()) << 16))) : 0);
+            if (f & 0x8000) r = r * x;
+        }
+        return r;
+    }
 
     static inline fix32 lshr(fix32 x, int y)
     {

@@ -802,7 +802,10 @@ static void body (LexState *ls, expdesc *e, int ismethod, int line) {
   }
   parlist(ls);
   checknext(ls, ')');
+  int shorts = ls->shorts;
+  ls->shorts = 0;  /* yap8c: a function has lines of its own */
   statlist(ls);
+  ls->shorts = shorts;
   new_fs.f->lastlinedefined = ls->linenumber;
   check_match(ls, TK_END, TK_FUNCTION, line);
   codeclosure(ls, e);
@@ -937,6 +940,9 @@ static void suffixedexp (LexState *ls, expdesc *v) {
 }
 
 
+static void shortcall (LexState *ls, expdesc *v);
+
+
 static void simpleexp (LexState *ls, expdesc *v) {
   /* simpleexp -> NUMBER | STRING | NIL | TRUE | FALSE | ... |
                   constructor | FUNCTION body | suffixedexp */
@@ -976,6 +982,11 @@ static void simpleexp (LexState *ls, expdesc *v) {
     case TK_FUNCTION: {
       luaX_next(ls);
       body(ls, v, 0, ls->linenumber);
+      return;
+    }
+    case TK_PRINT: {  /* yap8c: 'x = ?"text"' gives one value */
+      shortcall(ls, v);
+      luaK_setoneret(ls->fs, v);
       return;
     }
     default: {
@@ -1276,6 +1287,12 @@ static void labelstat (LexState *ls, TString *label, int line) {
 }
 
 
+/* yap8c: eats the end of the line, unless another short statement needs it */
+static void closeshort (LexState *ls) {
+  if (ls->shorts == 0) luaX_next(ls);
+}
+
+
 static void whilestat (LexState *ls, int line) {
   /* whilestat -> WHILE cond DO block END */
   FuncState *fs = ls->fs;
@@ -1289,16 +1306,19 @@ static void whilestat (LexState *ls, int line) {
   enterblock(fs, &bl, 1);
   int short_while = ls->t.token != TK_DO && ls->t.token != TK_EOS
                  && ls->braces == 0 && line == ls->linenumber;
-  if (short_while)
+  if (short_while) {
     ls->emiteol = 1;
+    ls->shorts++;
+  }
   else
     checknext(ls, TK_DO);
   block(ls);
+  ls->shorts -= short_while;
   luaK_jumpto(fs, whileinit);
   if (!short_while)
     check_match(ls, TK_END, TK_WHILE, line);
   else if (ls->t.token == TK_EOL || ls->t.token == TK_EOS)
-    luaX_next(ls);  /* eat EOL or EOS */
+    closeshort(ls);  /* eat EOL or EOS */
   else if (block_follow(ls, 1))
     ls->emiteol = 0;  /* close the short WHILE */
   else
@@ -1441,11 +1461,13 @@ static int test_then_block (LexState *ls, int *escapelist) {
   luaX_next(ls);  /* skip IF or ELSEIF */
   luaX_trackbraces(ls);  /* track braces for short IF */
   expr(ls, &v);  /* read condition */
-  if (short_if && ls->t.token == TK_DO) ls->t.token = TK_THEN;  /* yap8c: PICO-8 accepts 'if (x) do' */
+  if (ls->t.token == TK_DO) ls->t.token = TK_THEN;  /* yap8c: PICO-8 accepts 'if x do' and 'elseif x do' */
   short_if &= ls->t.token != TK_THEN && ls->t.token != TK_EOS
            && ls->braces == 0 && line == ls->linenumber;
-  if (short_if)
+  if (short_if) {
     ls->emiteol = 1;
+    ls->shorts++;
+  }
   else
     checknext(ls, TK_THEN);
   if (ls->t.token == TK_GOTO || ls->t.token == TK_BREAK) {
@@ -1484,10 +1506,11 @@ static void ifstat (LexState *ls, int line) {
     test_then_block(ls, &escapelist);  /* ELSEIF cond THEN block */
   if (testnext(ls, TK_ELSE))
     block(ls);  /* `else' part */
+  ls->shorts -= short_if;
   if (!short_if)
     check_match(ls, TK_END, TK_IF, line);
   else if (ls->t.token == TK_EOL || ls->t.token == TK_EOS)
-    luaX_next(ls);  /* eat EOL or EOS */
+    closeshort(ls);  /* eat EOL or EOS */
   else if (block_follow(ls, 1))
     ls->emiteol = 0;  /* close the short IF */
   else
@@ -1606,7 +1629,7 @@ static void retstat (LexState *ls) {
 }
 
 
-static void shortprint (LexState *ls) {
+static void shortcall (LexState *ls, expdesc *v) {
   int line = ls->linenumber;
   FuncState *fs = ls->fs;
 
@@ -1627,8 +1650,15 @@ static void shortprint (LexState *ls) {
     luaK_setmultret(fs, &args);
   }
 
-  if (!testnext(ls, TK_EOS)) /* check that we are at EOL or EOS */
-    check_match(ls, TK_EOL, '?', line);
+  if (ls->t.token == TK_EOL && ls->shorts && ls->ragged) {
+    /* PICO-8 0.2.7: after 'if (x) ?"y" --z' the next line belongs to the 'if' too */
+    ls->emiteol = 1;
+    luaX_next(ls);
+  }
+  else if (ls->t.token == TK_EOL || ls->t.token == TK_EOS)
+    closeshort(ls);
+  else
+    check_match(ls, TK_EOL, '?', line);  /* we expected EOL */
 
   int base, nparams;
   lua_assert(f.k == VNONRELOC);
@@ -1641,9 +1671,16 @@ static void shortprint (LexState *ls) {
     nparams = fs->freereg - (base+1);
   }
 
-  init_exp(&f, VCALL, luaK_codeABC(fs, OP_CALL, base, nparams+1, 2));
+  init_exp(v, VCALL, luaK_codeABC(fs, OP_CALL, base, nparams+1, 2));
   luaK_fixline(fs, line);
-  fs->freereg = fs->nactvar;
+  fs->freereg = base + 1;
+}
+
+
+static void shortprint (LexState *ls) {
+  expdesc v;
+  shortcall(ls, &v);
+  ls->fs->freereg = ls->fs->nactvar;
 }
 
 

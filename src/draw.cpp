@@ -118,20 +118,20 @@ int Draw::cls(int c)
     return 2048;
 }
 
-// PICO-8 steps lines in 16.16 fixed point from their lower end. Slopes of shallow lines
-// round down, those of steep lines towards zero.
+// PICO-8 steps lines in 16.16 fixed point from their top end, with the slope rounded towards zero,
+// even when that end is far outside the screen.
 struct Slope
 {
-    int64_t low, start, slope;
+    int64_t top, start, slope;
     Slope(int from, int to, int64_t base, int64_t rise, bool flat)
     {
-        if (from > to) { std::swap(from, to); base += rise; rise = -rise; }
-        const int64_t run = to - from, r = rise * 65536;
-        low = from;
+        if (flat ? rise < 0 : from > to) { std::swap(from, to); base += rise; rise = -rise; }
+        const int64_t run = std::abs(int64_t(to) - from);
+        top = from;
         start = base * 65536 + 0x8000;
-        slope = !run ? 0 : r >= 0 || !flat ? r / run : -((-r + run - 1) / run);
+        slope = run ? rise * 65536 / run : 0;
     }
-    int operator()(int a) const { return int((start + slope * (a - low)) >> 16); }
+    int operator()(int a) const { return int((start + slope * std::abs(a - top)) >> 16); }
 };
 
 int Draw::line(int ax, int ay, int bx, int by, const Ink &k)
@@ -371,20 +371,23 @@ int Draw::sspr(int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh, b
     if (dw < 0) { dw = -dw; dx -= dw; fx = !fx; }
     if (dh < 0) { dh = -dh; dy -= dh; fy = !fy; }
     const int ax = std::max(dx, x0), bx = std::min(dx + dw, x1), ay = std::max(dy, y0), by = std::min(dy + dh, y1);
-    if (ax >= bx || ay >= by || !sw || !sh) return 2;
-    // Each pixel shows the source under its centre, in 16.16 steps; flips count from the far edge.
+    if (ax >= bx || ay >= by || !sw || !sh || sw > 128 || sh > 128) return 2;
+    // Each pixel shows the source under its centre, in 16.16 steps.
     const int64_t ux = (int64_t(sw) << 16) / dw, uy = (int64_t(sh) << 16) / dh;
+    // Only the part on the sheet is drawn, and flips stay within that part.
+    const int l = std::max(sx, 0), r = std::min(sx + sw, 128), t = std::max(sy, 0), u = std::min(sy + sh, 128);
     int column[128];
     for (int x = ax; x < bx; ++x) {
-        const int i = int((ux * (x - dx) + ux / 2) >> 16);
-        column[x] = fx ? sx + sw - 1 - i : sx + i;
+        const int i = sx + int((ux * (x - dx) + ux / 2) >> 16);
+        column[x] = i < l || i >= r ? -1 : fx ? l + r - 1 - i : i;
     }
     for (int y = ay; y < by; ++y) {
-        const int j = int((uy * (y - dy) + uy / 2) >> 16), ty = fy ? sy + sh - 1 - j : sy + j;
-        const uint8_t *row = ty & ~127 ? nullptr : sheet + ty * 64;
+        const int j = sy + int((uy * (y - dy) + uy / 2) >> 16);
+        if (j < t || j >= u) continue;
+        const uint8_t *row = sheet + (fy ? t + u - 1 - j : j) * 64;
         for (int x = ax; x < bx; ++x) {
             const int tx = column[x];
-            sprite_dot(x, y, !row || tx & ~127 ? 0 : row[tx >> 1] >> (tx & 1) * 4 & 15);
+            if (tx >= 0) sprite_dot(x, y, row[tx >> 1] >> (tx & 1) * 4 & 15);
         }
     }
     return (bx - ax) * (by - ay) * 2;

@@ -60,6 +60,8 @@ typedef struct LexState {
   int emiteol;  /* should EOL be emitted? */
   int lastline;  /* line of last token `consumed' */
   int braces;  /* braces context */
+  int shorts;  /* yap8c: short statements that this line is inside */
+  int ragged;  /* yap8c: did a space or comment come before the end of the line? */
   Token t;  /* current token */
   Token lookahead;  /* look ahead token */
   struct FuncState *fs;  /* current function (parser) */

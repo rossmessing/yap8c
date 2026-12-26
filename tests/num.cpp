@@ -10,7 +10,10 @@ int main()
         for (int f = 0; f < 65536; ++f) {
             const int32_t bits = int32_t(uint32_t(whole) << 16 | uint32_t(f));
             char a[32], b[32];
-            int i = std::snprintf(a, sizeof(a), "%1.4f", bits / 65536.0);
+            // PICO-8 leaves out a fraction below 0.0001.
+            const int64_t size = bits < 0 ? -int64_t(bits) : bits;
+            const double shown = (size & 0xffff) < 7 ? double(size >> 16) : (size & 0xffff) >= 65530 ? double((size >> 16) + 1) : size / 65536.0;
+            int i = std::snprintf(a, sizeof(a), "%s%1.4f", bits < 0 ? "-" : "", shown);
             while (i > 0 && a[i - 1] == '0') a[--i] = 0;
             if (i > 0 && a[i - 1] == '.') a[--i] = 0;
             if (yap8c_num2str(b, bits) != i || std::strcmp(a, b)) { if (++bad < 5) std::printf("%08x %s %s\n", unsigned(bits), a, b); }

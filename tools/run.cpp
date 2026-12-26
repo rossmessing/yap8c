@@ -57,14 +57,14 @@ int main(int argc, char **argv)
     std::FILE *sound = std::getenv("SOUND") ? std::fopen(std::getenv("SOUND"), "wb") : nullptr; // 22050 Hz, 16 bits
     for (int i = 0; i < ticks && !m->core().finished; ++i) {
         const auto t0 = std::chrono::steady_clock::now();
-        // With MASH set, buttons are pressed in a fixed pattern, to get past title screens.
-        if (std::getenv("MASH")) m->press(0, uint8_t((i / 20 % 3 == 1 ? 16 << (i / 60 % 2) : 0) | (i / 45 % 5 < 4 ? 1 << (i / 45 % 5) : 0)));
+        // With MASH=tick set, buttons are pressed in a fixed pattern from then on, to get past title screens.
+        if (std::getenv("MASH") && i >= std::atoi(std::getenv("MASH"))) m->press(0, uint8_t((i / 20 % 3 == 1 ? 16 << (i / 60 % 2) : 0) | (i / 45 % 5 < 4 ? 1 << (i / 45 % 5) : 0)));
         m->tick();
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         total += ms;
         if (sound) std::fwrite(m->core().heard, 2, m->core().heard_count, sound);
         if (ms > worst) worst = ms;
-        std::fputs(m->output.c_str(), stdout);
+        std::fwrite(m->output.data(), 1, m->output.size(), stdout);
         m->output.clear();
     }
     if (argc > 3) {

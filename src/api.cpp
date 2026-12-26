@@ -104,11 +104,12 @@ static int co_status(lua_State *L)
 
 static int t_add(lua_State *L)
 {
-    if (!lua_istable(L, 1)) return 0;
+    if (!lua_istable(L, 1) || lua_isnone(L, 2)) return 0;
     lua_settop(L, 3);
     int n = int(lua_rawlen(L, 1)) + 1, at = n;
     if (!lua_isnil(L, 3)) {
         at = int(lua_tointeger(L, 3));
+        if (at < 1 || at > n) return luaL_error(L, "bad argument to 'add' (position out of bounds)");
         charge(L, at_least(0, 2 * (n - at)));
     }
     for (int i = n; i > at; --i) { lua_rawgeti(L, 1, i - 1); lua_rawseti(L, 1, i); }
@@ -144,9 +145,9 @@ static int t_del(lua_State *L)
 
 static int t_deli(lua_State *L)
 {
-    if (!lua_istable(L, 1)) return 0;
+    if (!lua_istable(L, 1) || lua_isnil(L, 2)) return 0; // deli(t, nil) does nothing
     const int n = int(lua_rawlen(L, 1));
-    const int i = lua_isnoneornil(L, 2) ? n : int(lua_tointeger(L, 2));
+    const int i = lua_isnone(L, 2) ? n : int(lua_tointeger(L, 2));
     charge(L, at_least(2, 2 * (n - i)));
     return i >= 1 && i <= n ? remove_at(L, i, n) : 0;
 }
@@ -327,8 +328,8 @@ static int m_rnd(lua_State *L)
     Core &c = running->core();
     if (lua_istable(L, 1)) {
         const uint32_t n = uint32_t(lua_rawlen(L, 1));
-        if (!n) return 0;
-        lua_rawgeti(L, 1, int(next_random(c) % (n << 16) >> 16) + 1);
+        if (n) lua_rawgeti(L, 1, int((next_random(c) >> 8) % n) + 1);
+        else lua_pushnil(L);
         return 1;
     }
     const uint32_t range = lua_isnone(L, 1) ? 0x10000u : uint32_t(lua_tonumber(L, 1).bits());
@@ -342,7 +343,7 @@ static int s_sub(lua_State *L)
     const char *s = lua_tolstring(L, 1, &len);
     if (!s) return 0;
     int a = lua_isnoneornil(L, 2) ? 1 : int(lua_tointeger(L, 2));
-    int b = lua_isnoneornil(L, 3) ? -1 : int(lua_tointeger(L, 3));
+    int b = lua_type(L, 3) != LUA_TNUMBER ? -1 : int(lua_tointeger(L, 3));
     if (a < 0) a += int(len) + 1;
     if (b < 0) b += int(len) + 1;
     if (a < 1) a = 1;

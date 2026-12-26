@@ -129,3 +129,86 @@ s = (d/'luaconf.h').read_text()
 a = s.index("#define lua_number2str(s,n) [&]() {"); b = s.index("}()", a) + 3
 s = s[:a] + '#include "yap8c_num.h"\n#define lua_number2str(s,n) yap8c_num2str(s, (n).bits())' + s[b:]
 (d/'luaconf.h').write_text(s)
+
+# Short statements can hold others: 'if (a) if (b) ?"x"'. One line end closes them all.
+sub('llex.h', [("  int braces;  /* braces context */", "  int braces;  /* braces context */\n  int shorts;  /* yap8c: short statements that this line is inside */")])
+sub('llex.c', [("  ls->braces = -1;\n", "  ls->braces = -1;\n  ls->shorts = 0;\n")])
+EAT = "(ls->t.token == TK_EOL || ls->t.token == TK_EOS)\n    luaX_next(ls);  /* eat EOL or EOS */"
+s = (d/'lparser.c').read_text()
+assert s.count("else if " + EAT) == 2
+s = s.replace("else if " + EAT, "else if (ls->t.token == TK_EOL || ls->t.token == TK_EOS)\n    closeshort(ls);  /* eat EOL or EOS */")
+(d/'lparser.c').write_text(s)
+sub('lparser.c', [
+("static void whilestat (LexState *ls, int line) {", """/* yap8c: eats the end of the line, unless another short statement needs it */
+static void closeshort (LexState *ls) {
+  if (ls->shorts == 0) luaX_next(ls);
+}
+
+
+static void whilestat (LexState *ls, int line) {"""),
+("  if (short_while)\n    ls->emiteol = 1;\n  else\n    checknext(ls, TK_DO);\n  block(ls);\n", "  if (short_while) {\n    ls->emiteol = 1;\n    ls->shorts++;\n  }\n  else\n    checknext(ls, TK_DO);\n  block(ls);\n  ls->shorts -= short_while;\n"),
+("  if (short_if)\n    ls->emiteol = 1;\n", "  if (short_if) {\n    ls->emiteol = 1;\n    ls->shorts++;\n  }\n"),
+("    block(ls);  /* `else' part */\n", "    block(ls);  /* `else' part */\n  ls->shorts -= short_if;\n"),
+])
+sub('lparser.c', [
+("  if (!testnext(ls, TK_EOS)) /* check that we are at EOL or EOS */\n    check_match(ls, TK_EOL, '?', line);\n", "  if (ls->t.token == TK_EOL || ls->t.token == TK_EOS)\n    closeshort(ls);\n  else\n    check_match(ls, TK_EOL, '?', line);  /* we expected EOL */\n"),
+("  checknext(ls, ')');\n  statlist(ls);\n  new_fs.f->lastlinedefined", "  checknext(ls, ')');\n  int shorts = ls->shorts;\n  ls->shorts = 0;  /* yap8c: a function has lines of its own */\n  statlist(ls);\n  ls->shorts = shorts;\n  new_fs.f->lastlinedefined"),
+])
+
+# sin just below a quarter turn read one entry past the end of its table.
+sub('lpico8lib.c', [("frombits((a >> 2 << 4) + sintable[a >> 2]);", "frombits((a >> 2 << 4) + (a >> 2 < 0x1000 ? sintable[a >> 2] : 0));")])
+
+# ---- odd arguments, as PICO-8 0.2.7 treats them (tests/ref/quirks.p8) ----
+sub('lpico8lib.c', [("    if (lua_isnumber(l, 2)) {\n        size", "    if (lua_type(l, 2) == LUA_TNUMBER) {  /* \"1\" is a separator */\n        size")])
+sub('lvm.c', [("int address = int(a) & 0x7fff;", "int address = int(a);")])
+sub('lvm.c', [
+("#define PEEK(ram, address) (ram && (address < 0x8000) ? ram[address] : 0)", "#define PEEK(ram, address) (ram ? ram[(address) & 0xffff] : 0)  /* yap8c: all 64k can be read */"),
+("    int k = cast_int(nvalue(key));\n", "    TValue n;  /* yap8c: s[\"2\"] works, and s.x is nil */\n    const TValue *num = luaV_tonumber(key, &n);\n    if (num == NULL) { setnilvalue(val); return; }\n    int k = cast_int(nvalue(num));\n"),
+])
+sub('lpico8lib.c', [
+("auto q = (std::abs(int64_t(y.bits())) << 16)", "const int64_t high = y.bits() == INT32_MIN ? INT32_MAX : std::abs(int64_t(y.bits()));\n        auto q = (high << 16)"),
+("    // Emulate a bug in PICO-8 with e.g. atan2(1, 0x8000)\n    if (x && y.bits() == int32_t(0x80000000)) bits = -bits & 0xffff;\n", ""),
+("""                char buffer[9];
+                for (size_t i = 0; s[i] != '\\0'; ++i) {
+                    buffer[i] = isxdigit(s[i]) ? s[i] : '0';
+                }
+                uint32_t bits = strtol(buffer, NULL, 16);
+                if (flags & 0x2) bits >>= 16;
+                lua_pushnumber(l, (lua_Number)bits);
+                return 1;""", """                uint32_t bits = 0;
+                for (; *s; ++s)
+                    bits = bits << 4 | (isdigit((unsigned char)*s) ? *s - '0' : isxdigit((unsigned char)*s) ? (*s | 32) - 'a' + 10 : 0);
+                lua_pushnumber(l, lua_Number::frombits(flags & 0x2 ? bits : bits << 16));
+                return 1;"""),
+("""                bits >>= 16;
+                lua_pushnumber(l, (lua_Number)bits);
+                return 1;""", """                lua_pushnumber(l, lua_Number::frombits(bits));
+                return 1;"""),
+("            // If parsing failed, PICO-8 returns nothing\n            if (!luaO_str2d(s, strlen(s), &ret)) return 0;\n", "            // If parsing failed, PICO-8 returns nothing, or 0 with flag 4\n            if (!luaO_str2d(s, strlen(s), &ret)) {\n                if (!(flags & 0x4)) return 0;\n                ret = 0;\n            }\n"),
+("    char const *s = luaL_checklstring(l, 1, &len);\n    if (!lua_isnone(l, 3)) {", "    char const *s = lua_tolstring(l, 1, &len);\n    if (!s) { lua_pushnil(l); return 1; }\n    if (!lua_isnone(l, 3)) {"),
+("        if (!lua_isnumber(l, 2)) return 0;\n", "        if (!lua_isnumber(l, 2)) { lua_pushnil(l); return 1; }\n"),
+("""    if (n < 0 || size_t(n) >= len || count < 1)
+        return 0;
+    if (size_t(n + count) > len)
+        count = len - n;
+""", """    if (count < 1)
+        return 0;
+"""),
+("        lua_pushnumber(l, uint8_t(s[n + i]));\n", "        if (n + i >= 0 && size_t(n + i) < len) lua_pushnumber(l, uint8_t(s[n + i]));\n        else lua_pushnil(l);\n"),
+("    if (lua_isnil(l, 1)) {\n        return 0;\n    }\n    size_t count = 0, hlen;\n    char const *haystack = luaL_checklstring(l, 1, &hlen);", "    size_t count = 0, hlen;\n    char const *haystack = lua_tolstring(l, 1, &hlen);"),
+])
+
+sub('llex.h', [('  int shorts;  /* yap8c: short statements that this line is inside */', '  int shorts;  /* yap8c: short statements that this line is inside */\n  int ragged;  /* yap8c: did a space or comment come before the end of the line? */')])
+sub('llex.c', [('  ls->shorts = 0;\n', '  ls->shorts = 0;\n  ls->ragged = 0;\n')])
+sub('llex.c', [("  luaZ_resetbuffer(ls->buff);\n  for (;;) {\n    switch (ls->current) {\n      case '\\n': case '\\r': {  /* line breaks */\n", "  luaZ_resetbuffer(ls->buff);\n  int last = ls->current;\n  for (;;) {\n    switch (ls->current) {\n      case '\\n': case '\\r': {  /* line breaks */\n        ls->ragged = last != '\\n' && last != '\\r';\n")])
+sub('lparser.c', [("  if (ls->t.token == TK_EOL || ls->t.token == TK_EOS)\n    closeshort(ls);\n  else\n    check_match(ls, TK_EOL, '?', line);", '  if (ls->t.token == TK_EOL && ls->shorts && ls->ragged) {\n    /* PICO-8 0.2.7: after \'if (x) ?"y" --z\' the next line belongs to the \'if\' too */\n    ls->emiteol = 1;\n    luaX_next(ls);\n  }\n  else if (ls->t.token == TK_EOL || ls->t.token == TK_EOS)\n    closeshort(ls);\n  else\n    check_match(ls, TK_EOL, \'?\', line);')])
+sub('lparser.c', [('static void shortprint (LexState *ls) {\n  int line = ls->linenumber;\n  FuncState *fs = ls->fs;\n\n  /* same as suffixedexp() except we push "print" first */\n  expdesc f;\n', 'static void shortcall (LexState *ls, expdesc *v) {\n  int line = ls->linenumber;\n  FuncState *fs = ls->fs;\n\n  /* same as suffixedexp() except we push "print" first */\n  expdesc f;\n')])
+sub('lparser.c', [('  init_exp(&f, VCALL, luaK_codeABC(fs, OP_CALL, base, nparams+1, 2));\n  luaK_fixline(fs, line);\n  fs->freereg = fs->nactvar;\n}\n', '  init_exp(v, VCALL, luaK_codeABC(fs, OP_CALL, base, nparams+1, 2));\n  luaK_fixline(fs, line);\n  fs->freereg = base + 1;\n}\n\n\nstatic void shortprint (LexState *ls) {\n  expdesc v;\n  shortcall(ls, &v);\n  ls->fs->freereg = ls->fs->nactvar;\n}\n')])
+sub('lparser.c', [('static void simpleexp (LexState *ls, expdesc *v) {\n', 'static void shortcall (LexState *ls, expdesc *v);\n\n\nstatic void simpleexp (LexState *ls, expdesc *v) {\n')])
+sub('lparser.c', [('    default: {\n      suffixedexp(ls, v);\n      return;', '    case TK_PRINT: {  /* yap8c: \'x = ?"text"\' gives one value */\n      shortcall(ls, v);\n      luaK_setoneret(ls->fs, v);\n      return;\n    }\n    default: {\n      suffixedexp(ls, v);\n      return;')])
+sub('lparser.c', [("  if (short_if && ls->t.token == TK_DO) ls->t.token = TK_THEN;  /* yap8c: PICO-8 accepts 'if (x) do' */", "  if (ls->t.token == TK_DO) ls->t.token = TK_THEN;  /* yap8c: PICO-8 accepts 'if x do' and 'elseif x do' */")])
+sub('lvm.c', [('        setnvalue(ra, luai_numsub(L, nvalue(ra), nvalue(pstep)));\n        ci->u.l.savedpc += GETARG_sBx(i);\n', '        /* yap8c: test the first pass here. Stepping back first would wrap round when\n        ** the loop starts near -32768. A step of 0 never runs. */\n        lua_Number first = nvalue(ra);\n        lua_Number step = nvalue(pstep);\n        g->cpu += yap8c_opcost[OP_FORLOOP];\n        if (luai_numlt(L, 0, step) ? luai_numle(L, first, nvalue(plimit))\n                                   : luai_numlt(L, step, 0) && luai_numle(L, nvalue(plimit), first)) {\n          setnvalue(ra+3, first);\n        }\n        else\n          ci->u.l.savedpc += GETARG_sBx(i) + 1;  /* over the body and FORLOOP */\n')])
+sub('lpico8lib.c', [('    // PICO-8 seems to top out at allowing 248 arguments\n    char s[248];\n    size_t numargs = lua_gettop(l);\n    if (numargs > sizeof(s)) numargs = sizeof(s);\n    for (size_t i = 0; i < numargs; i++) {\n        s[i] = (char)(uint8_t)lua_tonumber(l, i + 1);\n    }\n    lua_pushlstring(l, s, numargs);\n    return 1;\n', '    // yap8c: any number of arguments, as in chr(peek(0x8000, 5000))\n    int numargs = lua_gettop(l);\n    luaL_Buffer buffer;\n    char *s = luaL_buffinitsize(l, &buffer, numargs + 1);\n    for (int i = 0; i < numargs; i++) {\n        s[i] = (char)(uint8_t)lua_tonumber(l, i + 1);\n    }\n    luaL_pushresultsize(&buffer, numargs);\n    return 1;\n')])
+sub('fix32.h', [('    static fix32 pow(fix32 x, fix32 y) { return fix32(std::pow(double(x), double(y))); }\n', '    // yap8c: as PICO-8 does it, step by step in fixed point: whole powers by squaring,\n    // then one square root for every bit of the fraction.\n    static fix32 pow(fix32 x, fix32 y)\n    {\n        if (y.bits() < 0) { x = fix32(1) / x; y = -y; }\n        const uint32_t e = uint32_t(y.bits());\n        fix32 r(1), q = x;\n        for (uint32_t n = e >> 16; n; n >>= 1) { if (n & 1) r = r * q; q = q * q; }\n        for (uint32_t f = e & 0xffff; f; f = f << 1 & 0xffff) {\n            x = frombits(x.bits() > 0 ? int32_t(std::sqrt(double(int64_t(x.bits()) << 16))) : 0);\n            if (f & 0x8000) r = r * x;\n        }\n        return r;\n    }\n')])
+sub('luaconf.h', [('#define luai_hashnum(i,n) (i = (n * z8::fix32::frombits(2654435769u)).bits())',
+ '#define luai_hashnum(i,n) (i = (n).bits()) /* yap8c: as PICO-8, so pairs() visits numbers in the same order */')])

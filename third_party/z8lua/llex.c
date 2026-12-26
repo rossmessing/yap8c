@@ -176,6 +176,8 @@ void luaX_setinput (lua_State *L, LexState *ls, ZIO *z, TString *source,
   ls->emiteol = 0;
   ls->lastline = 1;
   ls->braces = -1;
+  ls->shorts = 0;
+  ls->ragged = 0;
   ls->source = source;
   ls->envn = luaS_new(L, LUA_ENV);  /* create env name */
   luaS_fix(ls->envn);  /* never collect this name */
@@ -417,9 +419,11 @@ static void read_string (LexState *ls, int del, SemInfo *seminfo) {
 
 static int llex (LexState *ls, SemInfo *seminfo) {
   luaZ_resetbuffer(ls->buff);
+  int last = ls->current;
   for (;;) {
     switch (ls->current) {
       case '\n': case '\r': {  /* line breaks */
+        ls->ragged = last != '\n' && last != '\r';
         inclinenumber(ls);
         if (ls->emiteol) { ls->emiteol = 0; return TK_EOL; }
         break;

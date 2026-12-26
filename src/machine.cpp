@@ -11,7 +11,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
 #include <new>
+#include <vector>
 
 namespace yap8c {
 
@@ -46,7 +48,8 @@ struct Header {
 
 static uint32_t layout()
 {
-    const uint32_t sizes[] = {1, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
+    // The first number is a revision: raise it when saved tables or fields change their meaning.
+    const uint32_t sizes[] = {2, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
                               sizeof(TValue), sizeof(Node), sizeof(Proto), sizeof(CallInfo), OP_EXTRAARG};
     uint32_t h = 2166136261u;
     for (uint32_t v : sizes) h = (h ^ v) * 16777619u;
@@ -153,9 +156,15 @@ bool Machine::load(const Cart &cart, const std::string &param, const std::string
 
 bool Machine::fetch(const std::string &name, Cart &out)
 {
+    // "#name" means a cart from the PICO-8 website, which saves it as name-3.p8.png.
     std::string data, why;
+    const bool site = !name.empty() && name[0] == '#';
+    const std::string plain = name.substr(site);
+    auto look = [&](const std::string &file) { return read && read(file, data) && parse_cart(data, file, read, out, why); };
     for (const char *ending : {"", ".p8", ".p8.png"})
-        if (read && read(name + ending, data)) return parse_cart(data, name + ending, read, out, why);
+        if (look(plain + ending)) return true;
+    for (int version = 99; site && version >= 0; --version)
+        if (look(plain + "-" + std::to_string(version) + ".p8.png")) return true;
     return false;
 }
 
@@ -172,10 +181,10 @@ bool Machine::open_save(uint32_t id)
     return known;
 }
 
-void Machine::sample()
+void Machine::sample(bool clock)
 {
     Core &c = *m_core;
-    c.time60 += c.fps == 60 ? 1 : 2;
+    if (clock) c.time60 += c.fps == 60 ? 1 : 2;
     for (int p = 0; p < 8; ++p) {
         c.buttons[p] = c.pending[p];
         c.pending[p] = c.input[p];
@@ -219,17 +228,25 @@ void Machine::change_cart()
     const uint32_t what = c.request;
     const std::string name = c.name, next = what == BACK ? c.crumb : c.next, param = c.param, crumb = c.crumb;
     c.request = NOTHING;
+    if (c.saving) std::memcpy(saves[c.saving - 1].data, c.ram + 0x5e00, 256); // what it saved in its last moments
     if (what == STOP) { present(); c.finished = 1; return; }
+    // The next cart finds all other memory as this one left it. Some games pass things on that way.
+    const std::vector<uint8_t> was(c.ram, c.ram + 0x10000);
+    auto go = [&](const Cart &to, const std::string &from) {
+        if (!load(to, param, from)) return;
+        std::copy(was.begin() + Cart::DATA, was.begin() + 0x5f00, c.ram + Cart::DATA);
+        std::copy(was.begin() + 0x5f80, was.end(), c.ram + 0x5f80);
+    };
     if (what == RESTART) {
-        if (m_cart.name == name) { load(m_cart, param, crumb); return; }
+        if (m_cart.name == name) { go(m_cart, crumb); return; }
         Cart same;
-        if (fetch(name, same)) load(same, param, crumb);
+        if (fetch(name, same)) go(same, crumb);
         else fail("can't find " + name);
         return;
     }
     Cart other;
-    if (!next.empty() && next[0] == '#') fail("this game wants to download " + next + ", which yap8c doesn't do. put that cart next to this one.");
-    else if (fetch(next, other)) load(other, param, what == BACK ? "" : crumb.empty() ? "" : name);
+    if (fetch(next, other)) go(other, what == BACK ? "" : crumb.empty() ? "" : name);
+    else if (!next.empty() && next[0] == '#') fail("this game wants to download " + next + ", which yap8c doesn't do. put " + next.substr(1) + ".p8.png in the same folder.");
     else fail("this game needs another cart: " + next + ". put it in the same folder.");
 }
 
@@ -273,6 +290,8 @@ void Machine::run()
         ++c.dropped;
         ++c.spent;
         g->cpulimit += slice;
+        // Outside _update and _draw the clock and the buttons move on with every full frame of work.
+        if (!c.stepped && c.spent & 1) sample();
     }
     else {
         c.spent = (c.fps == 60 ? 1 : 2) * c.steps;
@@ -284,6 +303,8 @@ void Machine::run()
     Running scope(this);
     const int status = lua_resume(c.cart, nullptr, !resumed && lua_status(c.cart) == LUA_OK ? 3 : 0);
     if (status == LUA_YIELD && g->preempting) {
+        // ... and the picture so far is shown, such as a title and a progress bar while a map is made.
+        if (!c.stepped && !(c.spent & 1)) present();
         if (!resumed) c.wait = c.spent - 1; // the budget just spent covered these host frames
         return;
     }
@@ -291,7 +312,7 @@ void Machine::run()
     if (!resumed && c.fps == 60 && c.spent > c.steps) c.spent = c.steps; // the first frame finds out how long it is
     if (status == LUA_YIELD) {
         if (c.request > FLIPPED) { change_cart(); return; }
-        if (c.request == FLIPPED) sample();
+        if (c.request == FLIPPED) sample(!c.stepped); // inside _update and _draw the clock stands still
         c.request = NOTHING;
         ++c.frames;
         present();

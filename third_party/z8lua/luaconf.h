@@ -595,7 +595,7 @@
 #include "yap8c_num.h"
 #define lua_number2str(s,n) yap8c_num2str(s, (n).bits())
 
-#define luai_hashnum(i,n) (i = (n * z8::fix32::frombits(2654435769u)).bits())
+#define luai_hashnum(i,n) (i = (n).bits()) /* yap8c: as PICO-8, so pairs() visits numbers in the same order */
 
 static inline z8::fix32 operator/(z8::fix32 x, int y) { return x / z8::fix32(y); }
 static inline z8::fix32 operator+(int x, z8::fix32 y) { return z8::fix32(x) + y; }

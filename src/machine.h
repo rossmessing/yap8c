@@ -25,7 +25,7 @@ struct Core {
     uint32_t load;        // cycles used by the last presented frame
     uint32_t boost;       // 1 is real speed. More gives slow carts extra CPU.
     uint32_t steps;       // updates in this frame: 2 when the last one ran over
-    uint32_t stepped;     // updates done so far in this frame
+    uint32_t stepped, flips, heavy, again;     // updates done so far in this frame
     uint32_t mark;        // cycle count when the latest update began
     uint32_t time60;      // cart time, in 60ths of a second
     uint32_t request;     // what the cart asked the machine to do
@@ -78,7 +78,7 @@ public:
 
     // For the cart-facing functions.
     bool open_save(uint32_t id);
-    void sample();        // time and buttons, once per update
+    void sample(bool clock = true);        // time and buttons, once per update
     bool fetch(const std::string &name, Cart &out);
 
     ReadFile read;        // how to reach files next to the cart
