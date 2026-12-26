@@ -78,14 +78,14 @@ int main(int argc, char **argv)
     CHECK(play("cartdata(\"a\") dset(0,5) cartdata(\"b\") dset(0,6) cartdata(\"a\") poke(0x4300,dget(0))")->core().ram[0x4300] == 5);
     auto one = play("cartdata(\"one\") dset(0,7) function _update() dset(1,8) end");
     const std::string state = save(*one);
-    const uint32_t id = one->saves[0].id;
     auto two = std::make_unique<Machine>();
     CHECK(two->load("function _update() end"));
-    two->saves[0].id = id + 1; std::memset(two->saves[0].data, 9, 256); // another game's
+    uint8_t kept[256] = {9};
+    two->keep_saved("other", kept); // another game's
     CHECK(two->restore(state.data(), state.size()));
-    two->tick(); two->tick();
-    CHECK(two->saves[0].id == id + 1 && two->saves[0].data[0] == 9);
-    CHECK(two->saves[1].id == id && two->saves[1].data[2] == 7);
+    for (int i = 0; i < 62; ++i) two->tick();
+    CHECK(two->find_saved("one", kept) && kept[2] == 7 && kept[6] == 8);
+    CHECK(two->find_saved("other", kept) && kept[0] == 9);
 
     // Restarting works with a long file name.
     Cart longer; longer.name = name + ".p8"; longer.code = "poke(0x4300,1) if stat(6)==\"\" then run(\"again\") end poke(0x4301,1)";

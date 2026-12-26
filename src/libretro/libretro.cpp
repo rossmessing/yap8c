@@ -10,6 +10,13 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
+#ifndef RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX // newer than our libretro.h
+#define RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX (82 | RETRO_ENVIRONMENT_EXPERIMENTAL)
+#endif
 using namespace yap8c;
 
 static retro_environment_t s_env;
@@ -43,6 +50,102 @@ static void show(const std::string &text)
     say(RETRO_LOG_ERROR, text.c_str());
     retro_message m = {text.c_str(), 300};
     s_env(RETRO_ENVIRONMENT_SET_MESSAGE, &m);
+}
+
+// ---- saves: a file for each cartdata() name, as in PICO-8, so that one game can read another's ----
+
+static std::string s_saves;  // the folder, with a slash
+static bool s_complained;
+
+static std::string save_path(const std::string &name) { return s_saves + name + ".p8d.txt"; }
+
+static void make_folder(const std::string &path)
+{
+#ifdef _WIN32
+    _mkdir(path.c_str());
+#else
+    mkdir(path.c_str(), 0777);
+#endif
+}
+
+// 64 numbers of eight hex digits, eight on a line.
+static bool find_saved(const std::string &name, uint8_t *bytes)
+{
+    std::FILE *f = std::fopen(save_path(name).c_str(), "rb");
+    if (!f) return false;
+    for (size_t i = 0; i < Machine::SAVED; i += 4) {
+        unsigned v;
+        if (std::fscanf(f, "%8x", &v) != 1) break;
+        for (int b = 0; b < 4; ++b) bytes[i + b] = uint8_t(v >> 8 * b);
+    }
+    std::fclose(f);
+    return true;
+}
+
+// Written beside the old file first, so that a flat battery can't leave half a file.
+static bool keep_saved(const std::string &name, const uint8_t *bytes)
+{
+    unsigned player = 0;
+    if (s_env(RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX, &player) && player) return true; // the host's saves, not ours
+    std::string text;
+    for (size_t i = 0; i < Machine::SAVED; i += 4) {
+        char hex[12];
+        std::snprintf(hex, sizeof hex, "%02x%02x%02x%02x%s", bytes[i + 3], bytes[i + 2], bytes[i + 1], bytes[i], i % 32 == 28 ? "\n" : "");
+        text += hex;
+    }
+    make_folder(s_saves.substr(0, s_saves.size() - 1));
+    const std::string path = save_path(name), part = path + ".part";
+    bool ok = false;
+    if (std::FILE *f = std::fopen(part.c_str(), "wb")) {
+        ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
+        ok &= !std::fclose(f);
+#ifdef _WIN32
+        if (ok) std::remove(path.c_str()); // or rename() fails
+#endif
+        ok = ok && !std::rename(part.c_str(), path.c_str());
+        if (!ok) std::remove(part.c_str());
+    }
+    if (!ok && !s_complained) { s_complained = true; show("Can't write saves to " + s_saves); }
+    return ok;
+}
+
+// Early versions kept saves in RetroArch's .srm file: four times a number made from the name, and the
+// bytes. They are read when a name has no file yet, and left alone.
+static bool find_old_saved(const std::string &name, const std::string &srm, uint8_t *bytes)
+{
+    uint32_t id = 2166136261u;
+    for (char c : name) id = (id ^ uint8_t(c)) * 16777619u;
+    uint8_t all[4][4 + Machine::SAVED];
+    std::FILE *f = std::fopen(srm.c_str(), "rb");
+    if (!f) return false;
+    const bool whole = std::fread(all, 1, sizeof all, f) == sizeof all && std::fgetc(f) == EOF;
+    std::fclose(f);
+    for (int i = 0; whole && i < 4; ++i) {
+        uint32_t is;
+        std::memcpy(&is, all[i], 4);
+        if (is == id) { std::memcpy(bytes, all[i] + 4, Machine::SAVED); return true; }
+    }
+    return false;
+}
+
+static void set_up_saves(const std::string &folder, const std::string &file)
+{
+    const char *given = nullptr;
+    std::string base = s_env(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &given) && given && *given ? given : folder.empty() ? "." : folder;
+    while (base.size() > 1 && (base.back() == '/' || base.back() == '\\')) base.pop_back();
+    const size_t slash = base.find_last_of("/\\");
+    // RetroArch can already have sorted saves into a folder for each core.
+    const bool ours = base.substr(slash == std::string::npos ? 0 : slash + 1) == "yap8c";
+    s_saves = base + (ours ? "/" : "/yap8c/");
+    s_complained = false;
+    const std::string srm = base + "/" + file.substr(0, file.find_last_of('.')) + ".srm";
+    s_machine->find_saved = [srm](const std::string &name, uint8_t *bytes) {
+        if (find_saved(name, bytes)) return true;
+        if (!find_old_saved(name, srm, bytes)) return false;
+        keep_saved(name, bytes);
+        return true;
+    };
+    s_machine->keep_saved = keep_saved;
 }
 
 static bool s_swap; // O on RetroPad B and X on A
@@ -147,6 +250,7 @@ void retro_init()
 
 void retro_deinit()
 {
+    if (s_machine) s_machine->store_now();
     s_machine.reset();
     s_cart.reset();
 }
@@ -194,6 +298,7 @@ bool retro_load_game(const retro_game_info *game)
     s_machine = std::make_unique<Machine>();
     s_machine->read = read;
     s_machine->seed = uint32_t(std::time(nullptr));
+    set_up_saves(folder, path.substr(folder.size()));
     s_state_size = 0;
     if (!s_machine->load(*s_cart)) say(RETRO_LOG_ERROR, s_machine->error.c_str()); // the screen explains it
     read_options();
@@ -202,6 +307,7 @@ bool retro_load_game(const retro_game_info *game)
 
 void retro_unload_game()
 {
+    if (s_machine) s_machine->store_now();
     s_machine.reset();
     s_cart.reset();
 }
@@ -277,19 +383,23 @@ bool retro_serialize(void *out, size_t size)
     return true;
 }
 
-bool retro_unserialize(const void *in, size_t size) { return s_machine && s_machine->restore(in, size); }
+bool retro_unserialize(const void *in, size_t size)
+{
+    if (!s_machine) return false;
+    if (s_machine->restore(in, size)) return true;
+    show(Machine::other_version(in, size) ? "This save state is from another version of yap8c and can't be loaded" : "This save state is damaged and can't be loaded");
+    return false;
+}
 
 void *retro_get_memory_data(unsigned id)
 {
     if (!s_machine) return nullptr;
-    if (id == RETRO_MEMORY_SAVE_RAM) return s_machine->saves;
     return id == RETRO_MEMORY_SYSTEM_RAM ? s_machine->core().ram : nullptr;
 }
 
 size_t retro_get_memory_size(unsigned id)
 {
     if (!s_machine) return 0;
-    if (id == RETRO_MEMORY_SAVE_RAM) return sizeof s_machine->saves;
     return id == RETRO_MEMORY_SYSTEM_RAM ? sizeof s_machine->core().ram : 0;
 }
 

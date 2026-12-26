@@ -3,6 +3,7 @@
 #include "arena.h"
 #include "cart.h"
 #include "sound.h"
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -32,7 +33,8 @@ struct Core {
     uint32_t mark;        // cycle count when the latest update began
     uint32_t time60;      // cart time, in 60ths of a second
     uint32_t request;     // what the cart asked the machine to do
-    uint32_t saving, save_id; // 1 + save slot, once cartdata() was called, and whose it is
+    uint32_t saving;      // cartdata() was called, with this name
+    char save_name[65];
     uint32_t paused, cursor, menu_was;
     uint32_t menu_due, menu_held; // the cart is seeing a start press; ticks start has been down
     uint32_t holding;     // the picture stays that of the cart before, until this one shows its own
@@ -71,6 +73,7 @@ public:
     static size_t state_size_max();
     size_t save(void *out, size_t capacity) const; // bytes written, 0 on failure
     bool restore(const void *in, size_t size);     // leaves the machine alone on failure
+    static bool other_version(const void *state, size_t size); // whether that is why
 
     Core &core() { return *m_core; }
     const Core &core() const { return *m_core; }
@@ -83,15 +86,16 @@ public:
     void video(uint16_t *rgb565, size_t pitch_in_pixels) const; // 128 x 128
     void set_boost(uint32_t times);
 
-    // Four games' worth of cartdata, kept outside the block so the host can store it.
-    struct Slot { uint32_t id; uint8_t data[256]; };
-    Slot saves[4] = {};
+    // Where the 256 bytes behind each cartdata() name are kept. In memory, unless the host
+    // sets these. They return false if there are none yet, or they can't be written.
+    static constexpr size_t SAVED = 256;
+    std::function<bool(const std::string &name, uint8_t *bytes)> find_saved;
+    std::function<bool(const std::string &name, const uint8_t *bytes)> keep_saved;
+    void store_now();     // keeps what the cart has saved, before closing it. Otherwise that takes a second.
 
     // For the cart-facing functions.
-    bool open_save(uint32_t id);
-    void keep_save();                     // writes the cart's saved numbers to its slot
-    Slot *claim(uint32_t id, bool &known);
-    void find_save();
+    static const char *save_name_error(const std::string &name); // null if PICO-8 takes it
+    bool open_save(const std::string &name);
     void sample(bool clock = true);        // time and buttons, once per update
     bool fetch(const std::string &name, Cart &out);
 
@@ -111,6 +115,12 @@ private:
     void run_menu();
     void fail(const std::string &message);
     void change_cart();
+    void store_soon();
+    void store_before(const char *block);
+    std::string m_kept_name;      // what is kept now, so that only changes are written
+    uint8_t m_kept[SAVED] = {};
+    uint64_t m_made_at = 0;       // when a name was first used, in ticks and cycles
+    uint32_t m_unkept = 0;        // ticks since the cart's numbers became different
     Cart m_cart;
     Core *m_core;
     std::vector<const void *> m_static; // code and constants the heap points at

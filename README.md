@@ -65,6 +65,19 @@ Its files must not be committed.
 The d-pad moves. PICO-8's O button is on RetroPad A and X is on B. The first core option,
 **O and X buttons**, swaps them, also while playing. Start opens the pause menu.
 
+## Saves
+
+What a game saves goes into `yap8c/NAME.p8d.txt` in RetroArch's saves folder, where NAME is the one the
+game chose with `cartdata()`. These files are the same as PICO-8's own, so they can be copied from its
+`cdata` folder and back. As in PICO-8, games that choose the same name share a file. That is how a
+sequel can know what you did in the first game.
+
+**Loading an old save state also brings back what the game had saved by then**, and replaces the file.
+*Undo Load State* in RetroArch's menu takes that back until you close the game. RetroArch's own setting
+against overwriting saves only covers `.srm` files, which yap8c doesn't use.
+
+Save states may stop loading after an update of yap8c. Rely on the game's own saves for the long term.
+
 ## Known limits
 
 - States only load on machines with the same pointer size, byte order and heap layout.

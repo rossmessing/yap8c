@@ -12,6 +12,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <map>
+#include <memory>
 #include <new>
 #include <vector>
 
@@ -49,10 +51,10 @@ struct Header {
 static uint32_t layout()
 {
     // The first number is a revision: raise it when saved tables or fields change their meaning.
-    const uint32_t sizes[] = {6, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
+    const uint32_t sizes[] = {7, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
                               sizeof(TValue), sizeof(Node), sizeof(Proto), sizeof(CallInfo), OP_EXTRAARG,
                               // sizes alone can stay the same when a field is added
-                              offsetof(Core, ticks), offsetof(Core, looped), offsetof(Core, held), offsetof(Core, mouse_x), offsetof(Core, name),
+                              offsetof(Core, ticks), offsetof(Core, looped), offsetof(Core, saving), offsetof(Core, held), offsetof(Core, mouse_x), offsetof(Core, name),
                               offsetof(Core, sound), offsetof(Core, heard), offsetof(Core, rom), offsetof(Core, shown), offsetof(Core, ram)};
     uint32_t h = 2166136261u;
     for (uint32_t v : sizes) h = (h ^ v) * 16777619u;
@@ -80,7 +82,18 @@ static void free_block(void *p)
 #endif
 }
 
-Machine::Machine() : m_core(new_block()) { boot(); }
+Machine::Machine() : m_core(new_block())
+{
+    using Kept = std::map<std::string, std::vector<uint8_t>>;
+    const auto kept = std::make_shared<Kept>();
+    find_saved = [kept](const std::string &name, uint8_t *bytes) {
+        const auto at = kept->find(name);
+        if (at != kept->end()) std::copy(at->second.begin(), at->second.end(), bytes);
+        return at != kept->end();
+    };
+    keep_saved = [kept](const std::string &name, const uint8_t *bytes) { (*kept)[name].assign(bytes, bytes + SAVED); return true; };
+    boot();
+}
 Machine::~Machine() { free_block(m_core); }
 
 void Machine::boot()
@@ -130,6 +143,8 @@ bool Machine::load(const Cart &cart, const std::string &param, const std::string
     uint8_t input[8];
     std::memcpy(input, c.input, 8);
     if (&cart != &m_cart) m_cart = cart;
+    store_now();
+    m_made_at = 0;
     error.clear();
     boot();
     c.boost = boost;
@@ -175,31 +190,68 @@ bool Machine::fetch(const std::string &name, Cart &out)
     return false;
 }
 
-Machine::Slot *Machine::claim(uint32_t id, bool &known)
+const char *Machine::save_name_error(const std::string &name)
 {
-    Slot *slot = nullptr;
-    for (Slot &s : saves) if (s.id == id) slot = &s;
-    known = slot;
-    if (!slot) for (Slot &s : saves) if (!s.id) { slot = &s; break; }
-    if (!slot) slot = &saves[3];
-    if (slot->id != id) { slot->id = id; std::memset(slot->data, 0, 256); }
-    return slot;
+    if (name.empty()) return "bad cart data id";
+    for (char c : name)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return "cart data id: bad char";
+    return nullptr;
 }
 
-bool Machine::open_save(uint32_t id)
+bool Machine::open_save(const std::string &name)
 {
-    bool known;
-    keep_save(); // a cart may switch between names
-    const Slot *slot = claim(id, known);
-    std::memcpy(m_core->ram + 0x5e00, slot->data, 256);
-    m_core->saving = uint32_t(slot - saves) + 1;
-    m_core->save_id = id;
+    Core &c = *m_core;
+    store_now(); // a cart may switch between names
+    m_kept_name = name;
+    std::memset(m_kept, 0, SAVED);
+    bool known = find_saved(name, m_kept);
+    const uint64_t now = uint64_t(c.ticks) << 32 | cycles();
+    if (!known) {
+        keep_saved(name, m_kept); // PICO-8 has the file from here on as well
+        m_made_at = now;
+    }
+    else if (m_made_at == now) known = false; // run-ahead plays this moment more than once
+    std::memcpy(c.ram + 0x5e00, m_kept, SAVED);
+    std::memset(c.save_name, 0, sizeof c.save_name);
+    std::memcpy(c.save_name, name.data(), std::min(name.size(), sizeof c.save_name - 1));
+    c.saving = 1;
+    m_unkept = 0;
     return known;
 }
 
-void Machine::keep_save()
+void Machine::store_now()
 {
-    if (m_core->saving) std::memcpy(saves[m_core->saving - 1].data, m_core->ram + 0x5e00, 256);
+    const Core &c = *m_core;
+    if (!c.saving) return;
+    if (m_kept_name != c.save_name) { // came with a loaded state
+        m_kept_name = c.save_name;
+        std::memset(m_kept, 0, SAVED);
+        find_saved(m_kept_name, m_kept);
+    }
+    m_unkept = 0;
+    if (std::memcmp(m_kept, c.ram + 0x5e00, SAVED) && keep_saved(m_kept_name, c.ram + 0x5e00)) std::memcpy(m_kept, c.ram + 0x5e00, SAVED);
+}
+
+// Once a second at most, as some carts change their numbers all the time, and so does rewinding.
+void Machine::store_soon()
+{
+    const Core &c = *m_core;
+    if (!c.saving) return;
+    if (m_kept_name == c.save_name && !std::memcmp(m_kept, c.ram + 0x5e00, SAVED)) m_unkept = 0;
+    else if (++m_unkept >= 60) store_now();
+}
+
+// A state is about to replace the block. If it belongs to other saved numbers, these are kept first.
+// Not for a small step back, by run-ahead or rewind: that takes back what was saved since.
+void Machine::store_before(const char *block)
+{
+    uint32_t saving, ticks;
+    char name[sizeof m_core->save_name];
+    std::memcpy(&ticks, block + offsetof(Core, ticks), sizeof ticks);
+    if (m_core->ticks - ticks < 30) return;
+    std::memcpy(&saving, block + offsetof(Core, saving), sizeof saving);
+    std::memcpy(name, block + offsetof(Core, save_name), sizeof name);
+    if (!saving || std::memcmp(name, m_core->save_name, sizeof name)) store_now();
 }
 
 void Machine::type(int c)
@@ -256,7 +308,7 @@ void Machine::change_cart()
     const uint32_t what = c.request;
     const std::string name = c.name, next = what == BACK ? c.crumb : c.next, param = c.param, crumb = c.crumb;
     c.request = NOTHING;
-    keep_save(); // what it saved in its last moments
+    store_now(); // what it saved in its last moments
     if (what == STOP) { present(); c.finished = 1; return; }
     // The next cart finds all other memory as this one left it. Some games pass things on that way.
     // The picture stays as well, colours and all, until the next cart has one.
@@ -287,6 +339,7 @@ void Machine::tick()
     ++m_core->ticks;
     run();
     listen();
+    store_soon();
 }
 
 // 22050 samples a second is 367.5 a frame, so frames take turns.
@@ -373,7 +426,6 @@ void Machine::run()
     }
     else if (status == LUA_OK) { present(); c.finished = 1; }
     else fail(lua_isstring(c.cart, -1) ? lua_tostring(c.cart, -1) : "error");
-    keep_save();
 }
 
 // ---- pause menu: continue, the cart's own items, restart ----
@@ -523,6 +575,14 @@ size_t Machine::save(void *out, size_t capacity) const
     return total;
 }
 
+bool Machine::other_version(const void *in, size_t size)
+{
+    Header h;
+    if (size < sizeof(h)) return false;
+    std::memcpy(&h, in, sizeof(h));
+    return !std::memcmp(h.magic, "YAP8", 4) && h.layout != layout();
+}
+
 bool Machine::restore(const void *in, size_t size)
 {
     Header h;
@@ -540,10 +600,17 @@ bool Machine::restore(const void *in, size_t size)
     std::memcpy(static_cast<void *>(&arena), block, sizeof arena);
     if (arena.high != h.used) return false;
 
+    // This becomes the name of a file.
+    uint32_t saving;
+    char name[sizeof m_core->save_name];
+    std::memcpy(&saving, block + offsetof(Core, saving), sizeof saving);
+    std::memcpy(name, block + offsetof(Core, save_name), sizeof name);
+    if (saving && (name[sizeof name - 1] || save_name_error(name))) return false;
+
     // Same block, same code: rewind, run-ahead and netplay all land here.
     if (h.address == reinterpret_cast<uintptr_t>(m_core) && !std::memcmp(p, m_static.data(), statics)) {
+        store_before(block);
         std::memcpy(static_cast<void *>(m_core), block, h.used);
-        find_save();
         return true;
     }
 
@@ -554,16 +621,9 @@ bool Machine::restore(const void *in, size_t size)
     const bool ok = copy->arena.high == h.used &&
         relocate(copy, reinterpret_cast<const char *>(uintptr_t(h.address)),
                  reinterpret_cast<const char *>(m_core), old.data(), m_static.data(), old.size());
-    if (ok) { std::memcpy(static_cast<void *>(m_core), copy, h.used); find_save(); }
+    if (ok) { store_before(block); std::memcpy(static_cast<void *>(m_core), copy, h.used); }
     free_block(copy);
     return ok;
-}
-
-// A state can come from a session that kept this cart's numbers in another slot, or had none.
-void Machine::find_save()
-{
-    bool known;
-    if (m_core->saving) m_core->saving = uint32_t(claim(m_core->save_id, known) - saves) + 1;
 }
 
 } // namespace yap8c

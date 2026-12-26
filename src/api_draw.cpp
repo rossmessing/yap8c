@@ -449,11 +449,17 @@ static int d_cstore(lua_State *L)
 
 static int d_cartdata(lua_State *L)
 {
-    size_t n;
-    const char *s = luaL_checklstring(L, 1, &n);
-    uint32_t id = 2166136261u;
-    for (size_t i = 0; i < n; ++i) id = (id ^ uint8_t(s[i])) * 16777619u;
-    lua_pushboolean(L, machine_of(L)->open_save(id ? id : 1));
+    const char *s = luaL_checkstring(L, 1);
+    const char *wrong;
+    bool known;
+    {
+        const std::string name(s); // up to a zero, as in PICO-8
+        if (name.size() > 64) return 0;
+        wrong = Machine::save_name_error(name);
+        known = !wrong && machine_of(L)->open_save(name);
+    }
+    if (wrong) return luaL_error(L, "%s", wrong);
+    lua_pushboolean(L, known);
     return 1;
 }
 

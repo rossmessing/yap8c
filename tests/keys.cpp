@@ -22,6 +22,7 @@ static bool env(unsigned cmd, void *data)
         v->value = layout;
         return true;
     }
+    if (cmd == RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY) { *static_cast<const char **>(data) = "/dev/null"; return true; } // or saves land beside the cart
     if (cmd == RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE) { *static_cast<bool *>(data) = changed; changed = false; return true; }
     if (cmd == RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS) {
         names.clear();
@@ -69,9 +70,9 @@ int main(int argc, char **argv)
     retro_reset();
     for (int i = 0; i < 5; ++i) retro_run();
     std::string state(retro_serialize_size(), 0);
-    bool fine = retro_serialize(&state[0], state.size()) && retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) && retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
+    bool fine = retro_serialize(&state[0], state.size()) && retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM) && !retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
     retro_unload_game();
-    fine &= !retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) && !retro_unserialize(state.data(), state.size()) && !retro_serialize_size();
+    fine &= !retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM) && !retro_unserialize(state.data(), state.size()) && !retro_serialize_size();
     retro_run(); retro_reset(); // with no game: nothing to do, nothing to crash
     fine &= retro_load_game(&game) && retro_unserialize(state.data(), state.size());
     for (int i = 0; i < 5; ++i) retro_run();
