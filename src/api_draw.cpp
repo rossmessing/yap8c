@@ -3,6 +3,7 @@
 #include "api.h"
 #include "charset.h"
 #include "draw.h"
+#include "yap8c_memory.h"
 #include "yap8c_num.h"
 #include "lua.h"
 #include "lauxlib.h"
@@ -65,6 +66,7 @@ template<int (Draw::*SHAPE)(int, int, int, int, int, const Ink &)> static int g_
 
 template<int (Draw::*SHAPE)(int, int, int, const Ink &)> static int g_round(lua_State *L)
 {
+    if (lua_gettop(L) < 2) return 0;
     Draw d(ram());
     const Ink k = ink(L, d, 4);
     charge(L, (d.*SHAPE)(d.across(integer(L, 1)), d.down(integer(L, 2)), passed(L, 3) ? integer(L, 3) : 4, k));
@@ -151,7 +153,7 @@ static int g_mget(lua_State *L)
     const Draw d(ram());
     const int x = integer(L, 1), y = integer(L, 2);
     const bool in = x >= 0 && y >= 0 && x < d.map_width() && y < d.map_height();
-    lua_pushinteger(L, in ? d.map_cell(x, y) : ram()[0x5f36] & 0x10 ? ram()[0x5f5a] : 0);
+    lua_pushinteger(L, in ? d.map_get(x, y) : ram()[0x5f36] & 0x10 ? ram()[0x5f5a] : 0);
     return 1;
 }
 
@@ -159,7 +161,8 @@ static int g_mset(lua_State *L)
 {
     const Draw d(ram());
     const int x = integer(L, 1), y = integer(L, 2);
-    if (x >= 0 && y >= 0 && x < d.map_width() && y < d.map_height()) d.map_cell(x, y) = uint8_t(integer(L, 3));
+    const int at = x >= 0 && y >= 0 && x < d.map_width() && y < d.map_height() ? d.map_cell(x, y) : -1;
+    if (at >= 0) ram()[at] = uint8_t(integer(L, 3));
     return 0;
 }
 
@@ -267,7 +270,7 @@ static int g_fillp(lua_State *L)
     r[0] = uint8_t(v >> 16);
     r[1] = uint8_t(v >> 24);
     r[2] = uint8_t((v >> 15 & 1) | (v >> 13 & 2) | (v >> 11 & 4));
-    push_bits(L, int32_t(was));
+    push_bits(L, int32_t(was & ~0x2000u)); // 0x.2 is kept, but not told
     return 1;
 }
 
@@ -461,9 +464,9 @@ static int d_reload(lua_State *L)
     if (lua_isstring(L, 4)) {
         Cart other;
         found = machine_of(L)->fetch(lua_tostring(L, 4), other);
-        if (found) std::memcpy(c.ram + to, other.rom + from, size_t(n));
+        if (found) copy_into(c.ram, to, other.rom + from, n);
     }
-    else std::memcpy(c.ram + to, c.rom + from, size_t(n));
+    else copy_into(c.ram, to, c.rom + from, n);
     lua_pushinteger(L, found ? asked : 0);
     return 1;
 }
@@ -477,7 +480,7 @@ static int d_cstore(lua_State *L)
     if (lua_isstring(L, 4) || to >= int(Cart::DATA)) return 0; // other files on disk are left alone
     if (n > int(Cart::DATA) - to) n = int(Cart::DATA) - to;
     if (n > 0x10000 - from) n = 0x10000 - from;
-    std::memcpy(c.rom + to, c.ram + from, size_t(n));
+    for (int i = 0; i < n; ++i) c.rom[to + i] = c.ram[yap8c_where(c.ram, unsigned(from + i))];
     lua_pushinteger(L, asked);
     return 1;
 }

@@ -162,7 +162,7 @@ sub('lpico8lib.c', [("frombits((a >> 2 << 4) + sintable[a >> 2]);", "frombits((a
 sub('lpico8lib.c', [("    if (lua_isnumber(l, 2)) {\n        size", "    if (lua_type(l, 2) == LUA_TNUMBER) {  /* \"1\" is a separator */\n        size")])
 sub('lvm.c', [("int address = int(a) & 0x7fff;", "int address = int(a);")])
 sub('lvm.c', [
-("#define PEEK(ram, address) (ram && (address < 0x8000) ? ram[address] : 0)", "#define PEEK(ram, address) (ram ? ram[(address) & 0xffff] : 0)  /* yap8c: all 64k can be read */"),
+("#define PEEK(ram, address) (ram && (address < 0x8000) ? ram[address] : 0)", "#include \"yap8c_memory.h\"\n#define PEEK(ram, address) (ram ? ram[yap8c_where(ram, address)] : 0)  /* yap8c: all 64k can be read */"),
 ("    int k = cast_int(nvalue(key));\n", "    TValue n;  /* yap8c: s[\"2\"] works, and s.x is nil */\n    const TValue *num = luaV_tonumber(key, &n);\n    if (num == NULL) { setnilvalue(val); return; }\n    int k = cast_int(nvalue(num));\n"),
 ])
 sub('lpico8lib.c', [

@@ -8,7 +8,7 @@ Every cart holds SNIPS small functions that don't depend on each other. Each run
 error ends only that one, and prints what it returned; the drawing kinds also print a hash of the memory.
 Those that differ are cut down to the fewest and simplest statements that still differ.
 Needs tools/vm_setup.sh. Works in build/fuzz; nothing that comes from PICO-8 goes into the repository."""
-import argparse, os, random, re, shutil, subprocess, sys
+import argparse, os, random, re, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -45,8 +45,9 @@ end
 cursor(0,0) -- PICO-8 leaves it below its own start-up text
 ds={peek(0x5f00,0x40)}
 dt={peek(0x5f54,4)}
+d2={peek(0x5f4c,0xb4)}
 function fresh(i)
- poke(0x5f54,unpack(dt)) poke(0x5f00,unpack(ds)) poke(0x5f36,0) poke(0x5f58,0)
+ poke(0x5f54,unpack(dt)) poke(0x5f00,unpack(ds)) poke(0x5f4c,unpack(d2)) cursor(0,0) color(6)
  reload() memset(0x4300,0,0x1b00) memset(0x6000,0,0x2000) memset(0x8000,0,0x400) srand(i)
 end
 function t(i,f,m,seed)
@@ -262,11 +263,11 @@ def ask(groups, folder):
             out[n][i] = (r[0][0], r[1][0], r[0][1], r[1][1])
     return out
 
-def shrink(found, rounds=25):
+def shrink(found, seconds=40):
     """found: {name: (id, kind, body, seed)}; all are cut down together"""
-    live, done = dict(found), {}
-    for turn in range(rounds + 1):
-        if not live: break
+    live, done, start, turn = dict(found), {}, time.time(), -1
+    while live and time.time() - start < seconds:
+        turn += 1
         tries = {n: [body] + (simpler(body)[:119] if turn else []) for n, (i, kind, body, seed) in live.items()}
         res = ask({n: (live[n][3], [(j + 1, live[n][1], b, live[n][0]) for j, b in enumerate(t)]) for n, t in tries.items()}, "shrink")
         for n, t in tries.items():
@@ -282,7 +283,10 @@ def shrink(found, rounds=25):
 def main():
     p = argparse.ArgumentParser(); p.add_argument("--seed", type=int, default=1); p.add_argument("--carts", type=int, default=30); p.add_argument("--kinds", default=",".join(KINDS)); p.add_argument("--shrink", type=int, default=12)
     p.add_argument("--wording", action="store_true", help="list error messages that differ")
-    o = p.parse_args(); kinds = o.kinds.split(","); os.makedirs(WORK, exist_ok=True)
+    global WORK
+    o = p.parse_args(); kinds = o.kinds.split(",")
+    WORK = os.path.join(WORK, o.kinds.replace(",", "-")) # so that runs of different kinds can go side by side
+    os.makedirs(WORK, exist_ok=True)
     all_ = {}
     for c in range(o.carts):
         g = Gen(random.Random("%d/%d" % (o.seed, c))); kind = kinds[c % len(kinds)]

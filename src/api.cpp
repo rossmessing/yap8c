@@ -1,6 +1,7 @@
 // yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
 // Coroutines, tables, memory, random numbers and strings.
 #include "api.h"
+#include "yap8c_memory.h"
 #include "lua.h"
 #include "lauxlib.h"
 #include "lualib.h"
@@ -217,7 +218,7 @@ template<int SIZE> static int m_peek(lua_State *L)
     luaL_checkstack(L, n, "too many values");
     for (int i = 0; i < n; ++i) {
         uint32_t v = 0;
-        for (int b = 0; b < SIZE; ++b) v |= uint32_t(ram[at++ & 0xffff]) << 8 * b;
+        for (int b = 0; b < SIZE; ++b) v |= uint32_t(ram[yap8c_where(ram, at++)]) << 8 * b;
         if (SIZE == 4) lua_pushnumber(L, z8::fix32::frombits(int32_t(v)));
         else lua_pushinteger(L, SIZE == 2 ? int16_t(v) : int(v));
     }
@@ -234,7 +235,7 @@ template<int SIZE> static int m_poke(lua_State *L)
         uint32_t v = uint32_t(lua_tonumber(L, i + 2).bits());
         if (SIZE != 4) v >>= 16;
         if ((at & 0xffff) - 0x5f20 < 8) wrote(ram, int(at & 0xffff), SIZE);
-        for (int b = 0; b < SIZE; ++b) ram[at++ & 0xffff] = uint8_t(v >> 8 * b);
+        for (int b = 0; b < SIZE; ++b) ram[yap8c_where(ram, at++)] = uint8_t(v >> 8 * b);
     }
     return 0;
 }
@@ -247,7 +248,7 @@ static int m_memcpy(lua_State *L)
     charge(L, at_least(2, n / 4 * 2));
     if (n > 0x10000 - to) n = 0x10000 - to;
     if (n > 0x10000 - from) n = 0x10000 - from;
-    std::memmove(running->core().ram + to, running->core().ram + from, size_t(n));
+    copy_memory(running->core().ram, to, from, n);
     if (to != from) wrote(running->core().ram, to, n);
     return 0;
 }
@@ -259,7 +260,7 @@ static int m_memset(lua_State *L)
     if (n <= 0) return 0; // lengths over 32767 are negative numbers, and do nothing
     charge(L, at_least(2, (n + 2) / 4 * 2));
     if (n > 0x10000 - to) n = 0x10000 - to;
-    std::memset(running->core().ram + to, int(lua_tointeger(L, 2)), size_t(n));
+    fill_memory(running->core().ram, to, int(lua_tointeger(L, 2)), n);
     wrote(running->core().ram, to, n);
     return 0;
 }
@@ -278,7 +279,7 @@ static int t_pack(lua_State *L)
 
 static int t_unpack(lua_State *L)
 {
-    if (!lua_istable(L, 1)) return 0;
+    luaL_checktype(L, 1, LUA_TTABLE);
     const int a = lua_isnoneornil(L, 2) ? 1 : int(lua_tointeger(L, 2));
     const int b = lua_isnoneornil(L, 3) ? int(lua_rawlen(L, 1)) : int(lua_tointeger(L, 3));
     if (a > b) return 0;
@@ -329,7 +330,8 @@ static int m_srand(lua_State *L)
 {
     charge(L, 16);
     seed_random(running->core(), uint32_t(lua_tonumber(L, 1).bits()));
-    return 0;
+    lua_pushinteger(L, 0);
+    return 1;
 }
 
 static int m_rnd(lua_State *L)

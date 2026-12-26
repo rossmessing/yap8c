@@ -15,6 +15,11 @@ constexpr size_t RAM_SIZE = 0x10010;
 inline uint8_t &cursor_high(uint8_t *ram, int at) { return ram[0x10000 + (at & 3)]; }
 inline int get_cursor(uint8_t *ram, int at) { return int16_t(cursor_high(ram, at) << 8 | ram[at]); }
 inline void set_cursor(uint8_t *ram, int at, int v) { ram[at] = uint8_t(v); cursor_high(ram, at) = uint8_t(v >> 8); }
+// Copies or fills memory that may be redirected; see yap8c_memory.h.
+void copy_memory(uint8_t *ram, int to, int from, int n);
+void copy_into(uint8_t *ram, int to, const uint8_t *from, int n);
+void fill_memory(uint8_t *ram, int to, int v, int n);
+
 inline void wrote(uint8_t *ram, int at, int n) // the cart wrote n bytes at `at`
 {
     if (at < 0x5f28 && at + n > 0x5f24) for (int i = 0x5f24; i < 0x5f28; ++i) if (i >= at && i < at + n) cursor_high(ram, i) = 0;
@@ -65,7 +70,8 @@ struct Draw {
 
     int map_width() const { return ram[0x5f57] ? ram[0x5f57] : 256; }
     int map_height() const;
-    uint8_t &map_cell(int x, int y) const;
+    int map_get(int x, int y) const;
+    int map_cell(int x, int y) const;
     int sheet_get(int x, int y) const { return (x | y) & ~127 ? 0 : sheet[y * 64 + x / 2] >> (x & 1) * 4 & 15; }
 
     // Text. Returns the cost; the cursor position after printing goes to endx, endy.

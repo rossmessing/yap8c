@@ -1,6 +1,7 @@
 // yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
 // print() and its control codes, as the PICO-8 manual describes them.
 #include "draw.h"
+#include "yap8c_memory.h"
 #include "font.h"
 #include "sound.h"
 #include <algorithm>
@@ -27,7 +28,7 @@ struct Printer : TextState {
     int left() const { return int(end - p); }
     int hex(int n) { int v = 0; while (n--) v = v * 16 + value(next()); return v; }
     int paint(int c) const { return d.ram[0x5f00 + (c & 15)] & 15; }
-    void plot(int px, int py, int c) { if (px >= d.x0 && px < d.x1 && py >= d.y0 && py < d.y1) d.raw(px, py, c); }
+    void plot(int px, int py, int c) { if (px >= d.x0 && px < d.x1 && py >= d.y0 && py < d.y1) d.raw(px, py, paint(c)); }
 
     int width(uint8_t c) const
     {
@@ -51,38 +52,36 @@ struct Printer : TextState {
         cost += 8572 * by;
     }
 
-    void glyph(const uint8_t *bits, int w, int h, int gw, int gh, bool pad, int dy)
+    void glyph(const uint8_t *bits, int w, int h, int gw, int gh, bool pad, int dy, bool bare = false)
     {
         const int sx = wide() ? 2 : 1, sy = tall() ? 2 : 1;
-        if (!placed && !(d.ram[0x5f36] & 0x40)) scroll(y + h * sy - 128);
+        if (!placed && !(d.ram[0x5f36] & 0x40)) scroll(y - d.camy + h * sy - 128);
         // Unlike shapes, text whose position has wrapped round is not brought back by the camera.
         const int bx = x + int16_t(-d.camx) + ox, by = y + int16_t(-d.camy) + oy + dy;
         auto on = [&](int i, int j) { return i >= 0 && j >= 0 && i < gw && j < gh && bits[j] >> i & 1; };
         // Dots and stripes thin out the letter first. Outlines and inverting then go by what is left.
         auto gap = [&](int u, int v) { return st.dots ? u + 1 < sx || v : st.stripe && (st.tall ? v : u + 1 < sx); };
-        const int from = pad ? -1 : 0;
-        if (outline)
-            for (int j = 0; j < gh; ++j) for (int i = 0; i < gw; ++i) {
-                if (!on(i, j)) continue;
-                static const int8_t at[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
-                for (int b = 0; b < 8; ++b) if (outline >> b & 1)
-                    for (int v = 0; v < sy; ++v) for (int u = 0; u < sx; ++u)
-{
-                        const int ax = i * sx + u + at[b][0], ay = j * sy + v + at[b][1];
-                        if (gap(u, v) || (hollow && ax >= 0 && ay >= 0 && on(ax / sx, ay / sy) && !gap(ax % sx, ay % sy))) continue;
-                        plot(bx + ax, by + ay, outline_fg);
-                    }
-            }
-        if (st.solid || st.invert || !hollow)
-            for (int j = (st.solid || st.invert) ? from : 0; j < (st.invert ? std::min(h, 8) : h); ++j)
-                for (int i = (st.solid || st.invert) ? from : 0; i < w; ++i)
-                    for (int v = 0; v < sy; ++v) for (int u = 0; u < sx; ++u) {
-                        const bool letter = on(i, j), ink = (letter && !gap(u, v)) != st.invert;
-                        if (ink ? hollow : !st.solid) continue;
-                        plot(bx + i * sx + u, by + j * sy + v, ink ? fg : bg);
-                    }
+        // The background goes first, then the outline, then the letter, or all around it when inverted.
+        const bool box = st.solid || st.invert;
+        const int from = box && pad ? -1 : 0, high = st.invert ? std::min(h, 8) : h;
+        auto ink = [&](int px, int py) {
+            if (px < from * sx || py < from * sy || px >= w * sx || py >= high * sy) return false;
+            const int i = (px + sx) / sx - 1, j = (py + sy) / sy - 1;
+            return (on(i, j) && !gap(px - i * sx, py - j * sy)) != st.invert;
+        };
+        auto each = [&](auto &&f) {
+            for (int py = from * sy; py < high * sy; ++py) for (int px = from * sx; px < w * sx; ++px) f(px, py, ink(px, py));
+        };
+        if (st.solid) each([&](int px, int py, bool letter) { if (!letter || hollow) plot(bx + px, by + py, bg); });
+        if (outline) each([&](int px, int py, bool letter) {
+            static const int8_t at[8][2] = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
+            if (letter) for (int b = 0; b < 8; ++b)
+                if (outline >> b & 1 && !(hollow && ink(px + at[b][0], py + at[b][1])))
+                    plot(bx + px + at[b][0], by + py + at[b][1], outline_fg);
+        });
+        if (!hollow) each([&](int px, int py, bool letter) { if (letter) plot(bx + px, by + py, fg); });
         // One pixel thick at any size, so there are gaps under wide text, as in PICO-8.
-        if (st.under) for (int i = 0; i <= w; ++i) plot(bx - sx + i, by + std::min(h, 8) * sy, fg);
+        if (st.under) for (int i = 0; i <= w; ++i) plot(bx - (bare ? 0 : sx) + i, by + std::min(h, 8) * sy, fg);
         // Letters that only touch the clip area from outside cost as much as visible ones.
         const bool seen = bx < d.x1 + sx && bx + w * sx >= d.x0 && by < d.y1 + sy && by + h * sy >= d.y0;
         cost += seen ? (w <= 4 ? 36 : 8 + 7 * w) * sx * sy : 4;
@@ -114,7 +113,7 @@ struct Printer : TextState {
         x = homex;
         y += tallest ? tallest : height(); // an empty line isn't tall
         tallest = 0;
-        if (!placed && !(d.ram[0x5f36] & 0x40) && y > 122) scroll(6);
+        if (!placed && !(d.ram[0x5f36] & 0x40) && y - d.camy > 122) scroll(6);
     }
 
     void audio() // writes the notes that follow into a sound, and plays it
@@ -180,7 +179,13 @@ struct Printer : TextState {
         case 'b': st.pad = on; break;
         case '#': st.solid = on; break;
         case 'u': st.under = on; break;
-        case 'c': d.cls(value(next())); d = Draw(d.ram); x = y = homey = 0; break;
+        case 'c': { // clears what clip() allows, and leaves that alone
+            const int v = value(next());
+            for (int j = d.y0; j < d.y1; ++j) for (int i = d.x0; i < d.x1; ++i) d.raw(i, j, v & 15);
+            cost += 2048; // as cls()
+            x = y = 0;
+            break;
+        }
         case 'd': slow = value(next()); break;
         case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9': wait += 1 << (c - '1'); break;
         case 'g': x = homex; y = homey; break;
@@ -195,7 +200,7 @@ struct Printer : TextState {
             if (left() < 2) break;
             const uint8_t k = next();
             hollow = k == '!';
-            outline_fg = k == '!' || k == '$' ? fg : paint(value(k));
+            outline_fg = k == '!' || k == '$' ? fg : value(k);
             outline = hex(2);
             break;
         }
@@ -204,14 +209,20 @@ struct Printer : TextState {
             const bool text = c == ':' || c == ';';
             if (left() < (text ? 16 : 8)) break; // too short: what is there is printed
             for (uint8_t &b : bits) b = text ? uint8_t(hex(2)) : next();
-            glyph(bits, 8, 8, 8, 8, (c == ',' || c == ';') && st.pad, 0);
+            if (wrap && x + (wide() ? 16 : 8) > wrap) newline();
+            glyph(bits, 8, 8, 8, 8, (c == ',' || c == ';') && st.pad, 0, c == '.' || c == ':');
             break;
         }
         case '@': case '!': {
             const bool was = ending;
             int to = hex(4), n = c == '@' ? hex(4) : left();
-            for (; n > 0 && p < end; --n, ++to) { d.ram[to & 0xffff] = *p++; wrote(d.ram, to & 0xffff, 1); }
+            const int start = to;
+            auto wrote_to = [&](int a) { return a >= start && a < to; };
+            for (; n > 0 && p < end; --n, ++to) { d.ram[yap8c_where(d.ram, unsigned(to))] = *p++; wrote(d.ram, to & 0xffff, 1); }
             ending = was && c == '@';
+            if (wrote_to(0x5f24)) home = get_cursor(d.ram, 0x5f24);
+            if (wrote_to(0x5f26)) x = get_cursor(d.ram, 0x5f26);
+            if (wrote_to(0x5f27)) y = get_cursor(d.ram, 0x5f27);
             d = Draw(d.ram);
             break;
         }
@@ -237,7 +248,7 @@ struct Printer : TextState {
         switch (c) {
         case 0: ending = false; p = end; break;
         case 1: repeat(); break;
-        case 2: st.solid = true; bg = paint(value(next())); break;
+        case 2: st.solid = true; bg = value(next()); break;
         case 3: x += value(next()) - 16; break;
         case 4: y += value(next()) - 16; break;
         case 5: if (p == end) { character(c); break; } x += value(next()) - 16; y += value(next()) - 16; break;
@@ -247,7 +258,7 @@ struct Printer : TextState {
         case 9: {
             const int t = tab ? tab : st.custom && d.ram[0x5606] ? d.ram[0x5606] : 16;
             const int origin = st.custom && d.ram[0x5605] & 2 ? homex : 0;
-            x = origin + ((x - origin) / t + 1) * t;
+            x = origin + (x - origin + t) / t * t;
             break;
         }
         case 10: newline(); break;
@@ -255,21 +266,22 @@ struct Printer : TextState {
             const int v = value(next()), wasx = x, wasy = y, was_last = last;
             x = letter_x + v % 4 - 2;
             y = letter_y + v / 4 - 8;
+            far = std::max(far, x);
             if (!ending || p == end) break;
             const uint8_t mark = next();
             character(mark);
             x = wasx; y = wasy; last = was_last; letter_x = x; letter_y = y; // where a second accent goes
             break;
         }
-        case 12: { const int v = value(next()); fg = paint(v); d.ram[0x5f25] = uint8_t(v); break; }
+        case 12: { const int v = value(next()); fg = v; d.ram[0x5f25] = uint8_t(v); break; }
         case 13: x = homex; break;
-        case 14: st.custom = true; break;
-        case 15: st.custom = false; break;
+        case 14: st.custom = true; cw = ch = 0; break;
+        case 15: st.custom = false; cw = ch = 0; break;
         default: character(c); wait += slow;
         }
     }
 
-    void run() { while (p < end && !wait) { step(); far = std::max(far, x); } }
+    void run() { while (p < end && !wait) { step(); far = std::max(far, x); top = std::max(top, y); } }
 };
 } // namespace
 
@@ -277,8 +289,8 @@ void Draw::begin_text(TextState &t, bool placed, int32_t px, int32_t py)
 {
     t = TextState();
     t.placed = placed;
-    t.fg = ram[0x5f00 + (ram[0x5f25] & 15)] & 15;
-    t.bg = ram[0x5f00] & 15;
+    t.fg = ram[0x5f25];
+    t.bg = ram[0x5f25] >> 4;
     t.x = placed ? int16_t(px) : get_cursor(ram, 0x5f26);
     t.y = placed ? int16_t(py) : get_cursor(ram, 0x5f27);
     t.homex = placed ? int16_t(px) : get_cursor(ram, 0x5f24);
@@ -318,11 +330,9 @@ int Draw::end_text(TextState &t, int &endx, int &endy)
 {
     Printer q{t, *this, "", 0, nullptr};
     endx = q.far; // the furthest it got
-    endy = std::max(q.top, q.y + (!q.ending ? 0 : q.tallest ? q.tallest : q.height()));
-    if (q.ending && !(ram[0x5f36] & 4)) {
-        q.newline();
-        q.x = q.homex;
-    }
+    if (q.ending && !(ram[0x5f36] & 4)) q.newline();
+    endx = std::max(endx, q.x);
+    endy = std::max(q.top, q.y);
     set_cursor(ram, 0x5f24, q.home);
     set_cursor(ram, 0x5f26, q.x);
     set_cursor(ram, 0x5f27, q.y);

@@ -217,7 +217,8 @@ static int call_orderTM (lua_State *L, const TValue *p1, const TValue *p2,
 }
 
 
-#define PEEK(ram, address) (ram ? ram[(address) & 0xffff] : 0)  /* yap8c: all 64k can be read */
+#include "yap8c_memory.h"
+#define PEEK(ram, address) (ram ? ram[yap8c_where(ram, address)] : 0)  /* yap8c: all 64k can be read */
 
 lua_Number luaV_peek(struct lua_State *L, lua_Number a, int count)
 {

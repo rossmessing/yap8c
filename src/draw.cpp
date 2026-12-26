@@ -1,12 +1,34 @@
 // yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
 // Circles follow zepto8 by Sam Hocevar (WTFPL). Everything is checked against PICO-8 0.2.7's output.
 #include "draw.h"
+#include "yap8c_memory.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 
 namespace yap8c {
+
+void copy_into(uint8_t *ram, int to, const uint8_t *from, int n)
+{
+    for (int i = 0; i < n; ++i) ram[yap8c_where(ram, unsigned(to + i))] = from[i];
+}
+
+void copy_memory(uint8_t *ram, int to, int from, int n)
+{
+    if (ram[0x5f54] == 0 && ram[0x5f55] == 0x60) { std::memmove(ram + to, ram + from, size_t(n)); return; }
+    // Backwards when the end of what is copied would be written over first
+    if (to > from) for (int i = n; i--;) ram[yap8c_where(ram, unsigned(to + i))] = ram[yap8c_where(ram, unsigned(from + i))];
+    else for (int i = 0; i < n; ++i) ram[yap8c_where(ram, unsigned(to + i))] = ram[yap8c_where(ram, unsigned(from + i))];
+}
+
+void fill_memory(uint8_t *ram, int to, int v, int n)
+{
+    for (; n > 0 && to <= 0x5f55; ++to, --n) ram[yap8c_where(ram, unsigned(to))] = uint8_t(v); // may change the pages
+    if (n <= 0) return;
+    if (ram[0x5f55] == 0x60) std::memset(ram + to, v, size_t(n));
+    else for (int i = 0; i < n; ++i) ram[yap8c_where(ram, unsigned(to + i))] = uint8_t(v);
+}
 
 static int even(int n) { return n < 2 ? 2 : n & ~1; }
 
@@ -32,9 +54,8 @@ void reset_draw_state(uint8_t *ram)
 Draw::Draw(uint8_t *r) : ram(r)
 {
     // Only whole 8 KB pages that hold pixels can be drawn to or from.
-    auto page = [&](int v, int normal) { v &= 0xe0; return ram + (v == 0 || v == 0x60 || v >= 0x80 ? v : normal) * 256; };
-    screen = page(ram[0x5f55], 0x60);
-    sheet = page(ram[0x5f54], 0);
+    screen = ram + yap8c_page(ram[0x5f55], 0x60);
+    sheet = ram + yap8c_page(ram[0x5f54], 0);
     camx = int16_t(ram[0x5f28] | ram[0x5f29] << 8);
     camy = int16_t(ram[0x5f2a] | ram[0x5f2b] << 8);
     x0 = std::min<int>(ram[0x5f20], 128);
@@ -404,11 +425,24 @@ int Draw::map_height() const
     return (at >= 0x80 ? (0x100 - at) << 8 : 0x2000) / map_width();
 }
 
-uint8_t &Draw::map_cell(int x, int y) const
+// Where a cell is, or -1. Maps that start at 0x2000 go on at 0x1000, the lower half of the sprite sheet. Ones that start
+// there end with it. (In PICO-8, peek() can't see what mset() writes to those; here it can.)
+int Draw::map_cell(int x, int y) const
 {
-    int at = ram[0x5f56] * 256 + y * map_width() + x;
-    if (ram[0x5f56] < 0x80) at = 0x1000 + ((at - 0x1000) & 0x1fff); // the lower half follows the upper
-    return ram[at & 0xffff];
+    int page = ram[0x5f56], at = y * map_width() + x;
+    if (page >= 0x80) return page * 256 + at;
+    if (page < 0x10 || page >= 0x40) page = 0x20;
+    if (page >= 0x30) page -= 0x20;
+    const int end = page < 0x20 ? 0x2000 : 0x4000;
+    at += page * 256;
+    if (at >= end) return -1;
+    return int(yap8c_where(ram, unsigned(at >= 0x3000 ? at - 0x2000 : at)));
+}
+
+int Draw::map_get(int x, int y) const
+{
+    const int at = map_cell(x, y);
+    return at < 0 ? 0 : ram[at];
 }
 
 int Draw::map(int cx, int cy, int sx, int sy, int cw, int ch, int layers)
@@ -421,7 +455,7 @@ int Draw::map(int cx, int cy, int sx, int sy, int cw, int ch, int layers)
     const int j0 = std::max(std::max(0, -cy), (y0 - sy) >> 3), j1 = std::min(std::min(ch, mh - cy), (y1 - 1 - sy + 8) >> 3);
     for (int j = j0; j < j1; ++j)
         for (int i = i0; i < i1; ++i) {
-            const int n = map_cell(cx + i, cy + j);
+            const int n = map_get(cx + i, cy + j);
             if ((!n && !zero) || (layers && !(ram[0x3000 + n] & layers))) continue;
             const int dx = sx + i * 8, dy = sy + j * 8;
             const int ax = std::max(dx, x0), bx = std::min(dx + 8, x1), ay = std::max(dy, y0), by = std::min(dy + 8, y1);
@@ -458,7 +492,7 @@ int Draw::tline(int ax, int ay, int bx, int by, int32_t mx, int32_t my, int32_t 
             ++n;
             const uint32_t uu = u % loopx, vv = v % loopy;
             const int cx = int(uu >> 16) + ram[0x5f3a], cy = int(vv >> 16) + ram[0x5f3b];
-            const int s = cx < mw && cy < mh ? map_cell(cx, cy) : 0;
+            const int s = cx < mw && cy < mh ? map_get(cx, cy) : 0;
             if ((s || zero) && (!layers || ram[0x3000 + s] & layers))
                 sprite_dot(x, y, sheet_get((s & 15) * 8 + int(uu >> 13 & 7), (s >> 4) * 8 + int(vv >> 13 & 7)));
         }
