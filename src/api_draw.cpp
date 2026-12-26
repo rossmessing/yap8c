@@ -130,10 +130,8 @@ static int g_sspr(lua_State *L)
 static int g_map(lua_State *L)
 {
     Draw d(ram());
-    const bool sized = given(L, 5) || given(L, 6);
-    const int tall = ram()[0x5f56] >= 0x80 ? d.map_height() : d.map_height() / 2;
     charge(L, d.map(integer(L, 1), integer(L, 2), d.across(integer(L, 3)), d.down(integer(L, 4)),
-                    sized ? integer(L, 5) : d.map_width(), sized ? integer(L, 6) : tall, integer(L, 7)));
+                    integer(L, 5, d.map_width()), integer(L, 6, d.map_height()), integer(L, 7)));
     return 0;
 }
 
