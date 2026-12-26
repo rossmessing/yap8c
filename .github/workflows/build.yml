@@ -1,0 +1,92 @@
+# Builds the core for every system and runs the tests that need no PICO-8.
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: linux-x64, os: ubuntu-24.04, flags: ""}
+          - {name: linux-i686, os: ubuntu-24.04, flags: "-m32"}
+          - {name: linux-aarch64, os: ubuntu-24.04-arm, flags: ""}
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.flags == '-m32'
+        run: sudo apt-get update && sudo apt-get install -y g++-multilib
+      - run: cmake -S . -B build -DCMAKE_CXX_FLAGS="${{ matrix.flags }}" && cmake --build build -j4
+      - run: ctest --test-dir build --output-on-failure
+      - run: make -j4 platform=unix CXX="g++ ${{ matrix.flags }}"
+      - uses: actions/upload-artifact@v4
+        with: {name: "${{ matrix.name }}", path: yap8c_libretro.so, if-no-files-found: error}
+
+  windows:
+    name: windows-x64
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_EXE_LINKER_FLAGS=-static
+      - run: cmake --build build -j4 --target yap8c_state_test yap8c_start_test yap8c_hostile_test yap8c_num_test
+      - run: ctest --test-dir build --output-on-failure -R "^(state|start|hostile|num)$"
+      - run: mingw32-make -j4 platform=win64
+      - uses: actions/upload-artifact@v4
+        with: {name: windows-x64, path: yap8c_libretro.dll, if-no-files-found: error}
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: $ANDROID_NDK_LATEST_HOME/ndk-build -j4 -C jni
+      - run: for f in libs/*/libretro.so; do mv "$f" "$(dirname "$f")/yap8c_libretro_android.so"; done
+      - uses: actions/upload-artifact@v4
+        with: {name: android, path: libs, if-no-files-found: error}
+
+  apple:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build && cmake --build build -j4
+      - run: ctest --test-dir build --output-on-failure
+      - name: Mac, iPhone and iPad, Apple TV
+        run: |
+          mkdir out
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          for t in arm64-apple-macos10.15 x86_64-apple-macos10.13; do
+            make -j4 platform=osx OBJ_DIR=obj/$t TARGET=out/yap8c_libretro_${t%%-*}.dylib CROSS_COMPILE=1 LIBRETRO_APPLE_PLATFORM=$t LIBRETRO_APPLE_ISYSROOT="$sdk"
+          done
+          for p in ios-arm64 tvos-arm64; do
+            make -j4 platform=$p OBJ_DIR=obj/$p TARGET=out/yap8c_libretro_${p%%-*}.dylib
+          done
+          vtool -show out/yap8c_libretro_ios.dylib | grep -w IOS
+          vtool -show out/yap8c_libretro_tvos.dylib | grep -w TVOS
+          lipo -info out/*.dylib
+      - name: Save states on a simulated iPhone
+        run: |
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          cmake -S . -B sim -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$sdk" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_MACOSX_BUNDLE=OFF
+          cmake --build sim -j4 --target yap8c_state_test yap8c_hostile_test
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print(next(d['udid'] for r,l in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in l if 'iPhone' in d['name']))")
+          xcrun simctl boot "$id" && xcrun simctl bootstatus "$id"
+          xcrun simctl spawn "$id" "$PWD/sim/yap8c_state_test" "$PWD/tests/lua/torture.lua"
+          xcrun simctl spawn "$id" "$PWD/sim/yap8c_hostile_test" "$PWD/sim"
+      - uses: actions/upload-artifact@v4
+        with: {name: apple, path: out, if-no-files-found: error}

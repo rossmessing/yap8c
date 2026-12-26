@@ -1,0 +1,60 @@
+# For libretro's build servers (git.libretro.com), which build cores with their own templates.
+# The checks run on GitHub: .github/workflows/build.yml
+.core-defs:
+  variables:
+    CORENAME: yap8c
+    JNI_PATH: .
+
+include:
+  - project: 'libretro-infrastructure/ci-templates'
+    file: '/windows-x64-mingw.yml'
+  - project: 'libretro-infrastructure/ci-templates'
+    file: '/windows-i686-mingw.yml'
+  - project: 'libretro-infrastructure/ci-templates'
+    file: '/linux-x64.yml'
+  - project: 'libretro-infrastructure/ci-templates'
+    file: '/linux-i686.yml'
+  - project: 'libretro-infrastructure/ci-templates'
+    file: '/linux-aarch64.yml'
+  - project: 'libretro-infrastructure/ci-templates'
+    file: '/osx-x64.yml'
+  - project: 'libretro-infrastructure/ci-templates'
+    file: '/osx-arm64.yml'
+  - project: 'libretro-infrastructure/ci-templates'
+    file: '/android-jni.yml'
+  - project: 'libretro-infrastructure/ci-templates'
+    file: '/ios-arm64.yml'
+  - project: 'libretro-infrastructure/ci-templates'
+    file: '/tvos-arm64.yml'
+
+stages:
+  - build-prepare
+  - build-shared
+  - build-static
+
+libretro-build-windows-x64:
+  extends: [.libretro-windows-x64-mingw-make-default, .core-defs]
+libretro-build-windows-i686:
+  extends: [.libretro-windows-i686-mingw-make-default, .core-defs]
+libretro-build-linux-x64:
+  extends: [.libretro-linux-x64-make-default, .core-defs]
+libretro-build-linux-i686:
+  extends: [.libretro-linux-i686-make-default, .core-defs]
+libretro-build-linux-aarch64:
+  extends: [.libretro-linux-aarch64-make-default, .core-defs]
+libretro-build-osx-x64:
+  extends: [.libretro-osx-x64-make-default, .core-defs]
+libretro-build-osx-arm64:
+  extends: [.libretro-osx-arm64-make-default, .core-defs]
+android-armeabi-v7a:
+  extends: [.libretro-android-jni-armeabi-v7a, .core-defs]
+android-arm64-v8a:
+  extends: [.libretro-android-jni-arm64-v8a, .core-defs]
+android-x86:
+  extends: [.libretro-android-jni-x86, .core-defs]
+android-x86_64:
+  extends: [.libretro-android-jni-x86_64, .core-defs]
+libretro-build-ios-arm64:
+  extends: [.libretro-ios-arm64-make-default, .core-defs]
+libretro-build-tvos-arm64:
+  extends: [.libretro-tvos-arm64-make-default, .core-defs]

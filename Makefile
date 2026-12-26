@@ -18,8 +18,9 @@ ifeq (,$(findstring win,$(platform)))
 endif
 ifneq (,$(findstring win,$(platform)))
   TARGET := $(TARGET_NAME)_libretro.dll
-  CC = gcc
-  CXX = g++
+  ifeq ($(origin CXX),default) # libretro's servers name a cross compiler in the environment
+    CXX := g++
+  endif
   SHARED := -shared -static -static-libgcc -static-libstdc++ -s -Wl,--version-script=src/libretro/link.T
 else ifneq (,$(filter ios-arm64 tvos-arm64,$(platform)))
   SDK := $(if $(filter ios%,$(platform)),iphoneos,appletvos)
@@ -29,11 +30,11 @@ else ifneq (,$(filter ios-arm64 tvos-arm64,$(platform)))
   endif
   CXX = c++ -arch arm64 -isysroot $(IOSSDK) -m$(SDK)-version-min=$(if $(filter ios%,$(platform)),9.0,11.0)
   FLAGS += -fPIC
-  SHARED := -dynamiclib
+  SHARED := -dynamiclib -Wl,-exported_symbol,_retro_*
 else ifneq (,$(findstring osx,$(platform)))
   TARGET := $(TARGET_NAME)_libretro.dylib
   FLAGS += -fPIC
-  SHARED := -dynamiclib
+  SHARED := -dynamiclib -Wl,-exported_symbol,_retro_*
   ifeq ($(CROSS_COMPILE),1)
     ARCH_FLAGS := -target $(LIBRETRO_APPLE_PLATFORM) -isysroot $(LIBRETRO_APPLE_ISYSROOT)
   endif

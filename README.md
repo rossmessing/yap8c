@@ -32,6 +32,7 @@ The core is `build/yap8c_libretro`, its description `dist/yap8c_libretro.info`.
 
 `Makefile` and `jni/` are for libretro's build machines, which build cores that way
 (`make platform=unix`, `osx`, `win`, `ios-arm64` or `tvos-arm64`, and `ndk-build`).
+Those machines follow `.gitlab-ci.yml`. `.github/workflows/build.yml` builds every version on GitHub and runs the tests.
 
 ### Android
 
