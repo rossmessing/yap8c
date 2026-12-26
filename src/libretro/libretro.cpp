@@ -23,6 +23,13 @@ static std::unique_ptr<Cart> s_cart;
 static uint16_t s_screen[128 * 128];
 static uint32_t s_boost = 1;
 static bool s_spread;
+#ifdef YAP8C_SPREAD_ON // builds for slow handhelds start with it on
+#define SPREAD_CHOICES "On|Off"
+static const bool s_spread_default = true;
+#else
+#define SPREAD_CHOICES "Off|On"
+static const bool s_spread_default = false;
+#endif
 static bool s_masks;
 static size_t s_state_size;
 
@@ -47,7 +54,7 @@ static void read_options()
         else if (!std::strncmp(v.value, "4x", 2)) s_boost = 4;
     }
     v = {"yap8c_spread", nullptr};
-    s_spread = s_env(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value && !std::strcmp(v.value, "On");
+    s_spread = s_env(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value ? !std::strcmp(v.value, "On") : s_spread_default;
     if (s_machine) { s_machine->set_boost(s_boost); s_machine->set_spread(s_spread); }
 }
 
@@ -58,7 +65,7 @@ void retro_set_environment(retro_environment_t env)
     s_env = env;
     static const retro_variable options[] = {
         {"yap8c_cpu", "CPU speed; Accurate|2x (less slowdown)|4x (no slowdown)"},
-        {"yap8c_spread", "Spread out heavy frames (for slow devices); Off|On"},
+        {"yap8c_spread", "Spread out heavy frames (for slow devices); " SPREAD_CHOICES},
         {nullptr, nullptr},
     };
     env(RETRO_ENVIRONMENT_SET_VARIABLES, const_cast<retro_variable *>(options));

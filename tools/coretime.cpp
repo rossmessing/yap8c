@@ -1,7 +1,7 @@
 // yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
 // coretime CORE CART REFRESHES [paced]: runs any libretro core with scripted buttons and shows how long each
 // screen refresh takes and how many are late. "paced" waits for each refresh, as a player does, which lets
-// the processor slow itself down in between. SPREAD=1 turns that option of yap8c on.
+// the processor slow itself down in between. SPREAD=1 or 0 turns that option of yap8c on or off.
 #include "../src/libretro/libretro.h"
 #include <algorithm>
 #include <chrono>
@@ -19,7 +19,7 @@ static bool env(unsigned cmd, void *data)
     if (cmd == RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY || cmd == RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY) { *static_cast<const char **>(data) = "/tmp"; return true; }
     if (cmd == RETRO_ENVIRONMENT_GET_VARIABLE && std::getenv("SPREAD")) {
         retro_variable *v = static_cast<retro_variable *>(data);
-        if (std::string(v->key) == "yap8c_spread") { v->value = "On"; return true; }
+        if (std::string(v->key) == "yap8c_spread") { v->value = std::string(std::getenv("SPREAD")) == "0" ? "Off" : "On"; return true; }
     }
     return cmd == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT;
 }

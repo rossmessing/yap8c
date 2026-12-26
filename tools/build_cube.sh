@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 OUT=build/cube/yap8c-bench; OBJ=build/cube/obj
 mkdir -p "$OUT" $OBJ/gnu $OBJ/musl
-FLAGS="-mcpu=cortex_a53 -std=c++17 -O3 -fPIC -w -fno-strict-aliasing -fwrapv -DNDEBUG
+FLAGS="-mcpu=cortex_a53 -std=c++17 -O3 -fPIC -w -fno-strict-aliasing -fwrapv -DNDEBUG -DYAP8C_SPREAD_ON
  -DLUA_USE_LONGJMP -DLUA_USE_ULONGJMP -Ithird_party/z8lua -Ithird_party/eris -Ithird_party/lodepng -Isrc"
 GNU="aarch64-linux-gnu.2.28"; MUSL="aarch64-linux-musl"
 export FLAGS OBJ
