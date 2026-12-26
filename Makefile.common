@@ -1,0 +1,6 @@
+# Sources and flags shared by Makefile (libretro's build machines) and jni/Android.mk.
+# CMakeLists.txt is the one to use for development.
+SOURCES_LUA := $(sort $(wildcard $(CORE_DIR)/third_party/z8lua/*.c))
+SOURCES_CXX := $(sort $(wildcard $(CORE_DIR)/src/*.cpp)) $(CORE_DIR)/src/libretro/libretro.cpp $(CORE_DIR)/third_party/lodepng/lodepng.cpp
+COREFLAGS := -DNDEBUG -DLUA_USE_LONGJMP -fno-strict-aliasing -fwrapv \
+	-I$(CORE_DIR)/src -I$(CORE_DIR)/third_party/z8lua -I$(CORE_DIR)/third_party/lodepng

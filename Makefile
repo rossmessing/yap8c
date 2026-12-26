@@ -1,0 +1,65 @@
+# Builds the core the way libretro's build machines expect: make platform=unix|osx|ios-arm64|tvos-arm64|win
+CORE_DIR := .
+TARGET_NAME := yap8c
+ifeq ($(platform),)
+  ifeq ($(OS),Windows_NT)
+    platform := win
+  else ifeq ($(shell uname -s),Darwin)
+    platform := osx
+  else
+    platform := unix
+  endif
+endif
+include Makefile.common
+
+FLAGS := -O3 $(COREFLAGS)
+ifeq (,$(findstring win,$(platform)))
+  FLAGS += -DLUA_USE_ULONGJMP # quicker, but Windows doesn't have it
+endif
+ifneq (,$(findstring win,$(platform)))
+  TARGET := $(TARGET_NAME)_libretro.dll
+  CC = gcc
+  CXX = g++
+  SHARED := -shared -static -static-libgcc -static-libstdc++ -s -Wl,--version-script=src/libretro/link.T
+else ifneq (,$(filter ios-arm64 tvos-arm64,$(platform)))
+  SDK := $(if $(filter ios%,$(platform)),iphoneos,appletvos)
+  TARGET := $(TARGET_NAME)_libretro_$(if $(filter ios%,$(platform)),ios,tvos).dylib
+  ifeq ($(IOSSDK),)
+    IOSSDK := $(shell xcodebuild -version -sdk $(SDK) Path)
+  endif
+  CXX = c++ -arch arm64 -isysroot $(IOSSDK) -m$(SDK)-version-min=$(if $(filter ios%,$(platform)),9.0,11.0)
+  FLAGS += -fPIC
+  SHARED := -dynamiclib
+else ifneq (,$(findstring osx,$(platform)))
+  TARGET := $(TARGET_NAME)_libretro.dylib
+  FLAGS += -fPIC
+  SHARED := -dynamiclib
+  ifeq ($(CROSS_COMPILE),1)
+    ARCH_FLAGS := -target $(LIBRETRO_APPLE_PLATFORM) -isysroot $(LIBRETRO_APPLE_ISYSROOT)
+  endif
+else
+  TARGET := $(TARGET_NAME)_libretro.so
+  FLAGS += -fPIC
+  SHARED := -shared -s -Wl,--version-script=src/libretro/link.T -Wl,--no-undefined
+  LIBS := -lm
+endif
+
+OBJECTS := $(SOURCES_LUA:.c=.o) $(SOURCES_CXX:.cpp=.o)
+ifneq ($(OBJ_DIR),)
+  OBJECTS := $(addprefix $(OBJ_DIR)/,$(OBJECTS))
+  OBJ_PREFIX := $(OBJ_DIR)/
+endif
+
+all: $(TARGET)
+$(TARGET): $(OBJECTS)
+	$(CXX) $(ARCH_FLAGS) $(SHARED) -o $@ $(OBJECTS) $(LDFLAGS) $(LIBS)
+# Lua is compiled as C++, for its fixed point number class.
+$(OBJ_PREFIX)%.o: %.c
+	@mkdir -p $(@D)
+	$(CXX) $(ARCH_FLAGS) -x c++ -std=c++17 -w $(FLAGS) $(CXXFLAGS) -c $< -o $@
+$(OBJ_PREFIX)%.o: %.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(ARCH_FLAGS) -std=c++17 $(FLAGS) $(CXXFLAGS) -c $< -o $@
+clean:
+	rm -f $(OBJECTS) $(TARGET)
+.PHONY: all clean
