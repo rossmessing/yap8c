@@ -296,7 +296,7 @@ void Machine::run()
     global_State *g = G(c.L);
     const bool resumed = g->preempting, over = resumed && c.used == c.paid; // over: past its budget
     const uint32_t slice = CYCLES_PER_SECOND / 60 * c.boost;
-    if (g->cpu > 0xc0000000u) { g->cpu -= 0x80000000u; g->cpulimit -= 0x80000000u; c.mark -= 0x80000000u; }
+    if (g->cpu > 0xc0000000u) { g->cpu -= 0x80000000u; g->cpulimit -= 0x80000000u; c.mark -= 0x80000000u; c.since -= 0x80000000u; }
     if (resumed && !over) {
         ++c.used;
         g->cpulimit = slice * c.used;

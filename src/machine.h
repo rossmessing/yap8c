@@ -27,6 +27,7 @@ struct Core {
     uint32_t spread;      // 1: do a frame's work bit by bit, for slow devices
     uint32_t used, paid;  // host frames worked for this frame, and how many its budget covers
     uint32_t steps;       // updates in this frame: 2 when the last one ran over
+    uint32_t looped, since; // has the frame loop drawn yet; where the first frame's work is counted from
     uint32_t stepped, flips, heavy, again;     // updates done so far in this frame
     uint32_t mark;        // cycle count when the latest update began
     uint32_t time60;      // cart time, in 60ths of a second
@@ -72,6 +73,7 @@ public:
     const Core &core() const { return *m_core; }
     uint32_t cycles() const;
     uint32_t budget() const { return CYCLES_PER_SECOND / m_core->fps * m_core->boost; }
+    uint32_t thirtieth() const { return CYCLES_PER_SECOND / 30 * m_core->boost; }
 
     void press(int player, uint8_t buttons) { m_core->input[player & 7] = buttons; }
     void video(uint16_t *rgb565, size_t pitch_in_pixels) const; // 128 x 128

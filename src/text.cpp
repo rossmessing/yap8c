@@ -66,7 +66,7 @@ struct Printer {
                         plot(bx + i * sx + u + at[b][0], by + j * sy + v + at[b][1], outline_fg);
             }
         if (st.solid || st.invert || !hollow)
-            for (int j = (st.solid || st.invert) ? from : 0; j < h; ++j)
+            for (int j = (st.solid || st.invert) ? from : 0; j < (st.invert ? std::min(h, 8) : h); ++j)
                 for (int i = (st.solid || st.invert) ? from : 0; i < w; ++i) {
                     const bool ink = on(i, j) != st.invert;
                     if (!ink && !st.solid) continue;
@@ -80,8 +80,9 @@ struct Printer {
                     }
                 }
         // One pixel thick at any size, so there are gaps under wide text, as in PICO-8.
-        if (st.under) for (int i = 0; i <= w; ++i) plot(bx - sx + i, by + h * sy, fg);
-        const bool seen = bx < d.x1 && bx + w * sx > d.x0 && by < d.y1 && by + h * sy > d.y0;
+        if (st.under) for (int i = 0; i <= w; ++i) plot(bx - sx + i, by + std::min(h, 8) * sy, fg);
+        // Letters that only touch the clip area from outside cost as much as visible ones.
+        const bool seen = bx < d.x1 + sx && bx + w * sx >= d.x0 && by < d.y1 + sy && by + h * sy >= d.y0;
         cost += seen ? (w <= 4 ? 36 : 8 + 7 * w) * sx * sy : 4;
         last = w * sx;
         x += last;
@@ -97,8 +98,8 @@ struct Printer {
         if (st.custom) {
             const int up = f[5] & 1 && f[c / 2] >> (c & 1) * 4 & 8 ? -1 : 0;
             const int sx = ox, sy = oy;
-            ox += int8_t(f[3]);
-            oy += int8_t(f[4]);
+            ox += f[3]; // never negative in PICO-8
+            oy += f[4];
             glyph(f + c * 8, w, h, std::min(w, 8), std::min(h, 8), st.pad, up);
             ox = sx;
             oy = sy;

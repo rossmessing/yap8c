@@ -131,7 +131,8 @@ struct Slope
         start = base * 65536 + 0x8000;
         slope = run ? rise * 65536 / run : 0;
     }
-    int operator()(int a) const { return int((start + slope * std::abs(a - top)) >> 16); }
+    int64_t at(int a) const { return start + slope * std::abs(a - top); }
+    int operator()(int a) const { return int(at(a) >> 16); }
 };
 
 int Draw::line(int ax, int ay, int bx, int by, const Ink &k)
@@ -144,10 +145,12 @@ int Draw::line(int ax, int ay, int bx, int by, const Ink &k)
     const Slope b_at(from, to, base, rise, flat);
     int first = std::min(std::max(from, lo), hi), last = std::min(std::max(to, lo), hi);
     if ((from < lo && to < lo) || (from > hi && to > hi) || lo > hi) return 2;
+    const int64_t edge = int64_t(flat ? y0 : x0) * 65536;
     int n = 0;
     for (int a = first; ; a += step) {
         const int b = b_at(a);
-        if (flat) dot(a, b, k); else dot(b, a, k);
+        // A point exactly on the first edge of the clip area counts as outside.
+        if (b_at.at(a) != edge) { if (flat) dot(a, b, k); else dot(b, a, k); }
         ++n;
         if (a == last) break;
     }
@@ -186,7 +189,7 @@ int Draw::rectfill(int ax, int ay, int bx, int by, const Ink &k)
     ay = std::max(ay, y0);
     by = std::min(by, y1 - 1);
     for (int y = ay; y <= by; ++y) span(ax, bx, y, k);
-    return w > 0 && by >= ay ? even(w * (by - ay + 1) / 8) : 2;
+    return w > 0 && by >= ay ? even(w * (by - ay + 1) / 8) : 0;
 }
 
 // Half-widths of a circle of radius r, by distance from its middle row.
@@ -444,11 +447,12 @@ int Draw::tline(int ax, int ay, int bx, int by, int32_t mx, int32_t my, int32_t 
     const uint32_t loopx = uint32_t(ram[0x5f38] ? ram[0x5f38] : 256) << 16, loopy = uint32_t(ram[0x5f39] ? ram[0x5f39] : 256) << 16;
     uint32_t u = uint32_t(mx) + uint32_t(mdx) * uint32_t(std::abs(first - from));
     uint32_t v = uint32_t(my) + uint32_t(mdy) * uint32_t(std::abs(first - from));
+    const int64_t edge = int64_t(flat ? y0 : x0) * 65536;
     int n = 0;
     for (int a = first; ; a += step, u += uint32_t(mdx), v += uint32_t(mdy)) {
         const int b = b_at(a);
         const int x = flat ? a : b, y = flat ? b : a;
-        if (x >= x0 && x < x1 && y >= y0 && y < y1) {
+        if (x >= x0 && x < x1 && y >= y0 && y < y1 && b_at.at(a) != edge) { // as in line
             ++n;
             const uint32_t uu = u % loopx, vv = v % loopy;
             const int cx = int(uu >> 16) + ram[0x5f3a], cy = int(vv >> 16) + ram[0x5f3b];

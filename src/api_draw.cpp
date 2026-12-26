@@ -407,12 +407,20 @@ template<bool FRESH> static int i_btn(lua_State *L)
 
 // ---- cartridge data ----
 
+// How many bytes to copy. Only the first 4096 cost anything, and a negative length does nothing.
+static int amount(lua_State *L, int each)
+{
+    const int n = given(L, 3) ? int(int16_t(integer(L, 3))) : int(Cart::DATA);
+    if (n > 0) charge(L, std::min(n, 4096) * each);
+    return n;
+}
+
 static int d_reload(lua_State *L)
 {
     Core &c = core();
     const int to = integer(L, 1) & 0xffff, from = integer(L, 2) & 0xffff;
-    int n = given(L, 3) ? integer(L, 3) & 0xffff : int(Cart::DATA);
-    charge(L, n * 16);
+    const int asked = amount(L, 16);
+    int n = std::max(asked, 0);
     if (n > 0x10000 - to) n = 0x10000 - to;
     if (from >= int(Cart::DATA)) return 0;
     if (n > int(Cart::DATA) - from) n = int(Cart::DATA) - from;
@@ -423,7 +431,7 @@ static int d_reload(lua_State *L)
         if (found) std::memcpy(c.ram + to, other.rom + from, size_t(n));
     }
     else std::memcpy(c.ram + to, c.rom + from, size_t(n));
-    lua_pushinteger(L, found ? n : 0);
+    lua_pushinteger(L, found ? asked : 0);
     return 1;
 }
 
@@ -431,13 +439,13 @@ static int d_cstore(lua_State *L)
 {
     Core &c = core();
     const int to = integer(L, 1) & 0xffff, from = integer(L, 2) & 0xffff;
-    int n = given(L, 3) ? integer(L, 3) & 0xffff : int(Cart::DATA);
-    charge(L, n * 16);
+    const int asked = amount(L, 128);
+    int n = std::max(asked, 0);
     if (lua_isstring(L, 4) || to >= int(Cart::DATA)) return 0; // other files on disk are left alone
     if (n > int(Cart::DATA) - to) n = int(Cart::DATA) - to;
     if (n > 0x10000 - from) n = 0x10000 - from;
     std::memcpy(c.rom + to, c.ram + from, size_t(n));
-    lua_pushinteger(L, n);
+    lua_pushinteger(L, asked);
     return 1;
 }
 
@@ -612,23 +620,47 @@ int api_step(lua_State *L) // (is_update60): begins one update
     Core &c = core();
     if (c.stepped++ == 0) c.fps = lua_toboolean(L, 1) ? 60 : 30;
     machine_of(L)->sample();
+    const uint32_t start = G(L)->cpu;
+    // The first frame counts what _init and the code outside functions did, back to the last 1/30 s.
+    if (!c.looped && c.stepped == 1) c.since = start - start % machine_of(L)->thirtieth();
+    // What PICO-8's loop costs beyond ours, here and in api_due. It decides close calls.
+    if (c.stepped == 1) charge(L, (c.fps == 60 ? 47 : 124) + (c.steps > 1 ? 34 : 0));
     c.mark = G(L)->cpu;
     return 0;
 }
 
 int api_due(lua_State *L) // time to draw?
 {
-    lua_pushboolean(L, core().stepped >= core().steps);
+    const bool due = core().stepped >= core().steps;
+    if (due) charge(L, 54);
+    lua_pushboolean(L, due);
     return 1;
 }
+
+// Has the work since FROM taken more than a frame? While a game draws half as often, the limit is a
+// little lower (measured), so it takes some room to speed up again.
+static bool over(lua_State *L, uint32_t from)
+{
+    const uint32_t budget = machine_of(L)->budget();
+    return G(L)->cpu - from > (core().steps > 1 ? budget - budget / 200 * 3 : budget);
+}
+
+// At full speed the whole frame counts, otherwise its last update and the drawing.
+static bool heavy(lua_State *L) { return over(L, core().steps > 1 ? core().mark : 0); }
 
 int api_flip(lua_State *L) // the loop's own flip
 {
     Core &c = core();
     // PICO-8 draws half as often once an update and a draw don't fit in one frame.
-    const bool last = G(L)->cpu - c.mark > machine_of(L)->budget(), slow = c.flips ? c.heavy : last;
-    c.steps = slow || c.again ? 2 : 1;
-    c.again = slow && last; // a slow frame counts twice
+    charge(L, 130); // as in api_step
+    const bool last = over(L, c.steps > 1 ? c.mark : c.mark + 24);
+    // A slow frame counts twice: for the next frame, and for the one after it.
+    bool next = last, after = heavy(L);
+    if (c.flips) after = (next = c.heavy) && last;
+    else if (!c.looped) after = (next = G(L)->cpu - c.since > machine_of(L)->thirtieth()) && last;
+    c.looped = 1;
+    c.steps = next || c.again ? 2 : 1;
+    c.again = after;
     c.stepped = c.flips = 0;
     G(L)->preempting = 0;
     return lua_yield(L, 0);
@@ -638,7 +670,7 @@ static int s_flip(lua_State *L) // the cart's flip()
 {
     Core &c = core();
     // Inside _update and _draw only the work before the first flip decides how often to draw.
-    if (c.stepped) { if (!c.flips++) c.heavy = G(L)->cpu - c.mark > machine_of(L)->budget(); }
+    if (c.stepped) { if (!c.flips++) c.heavy = heavy(L); c.mark = 0; } // the count starts again after a flip
     c.steps = 1;
     c.request = FLIPPED;
     G(L)->preempting = 0;

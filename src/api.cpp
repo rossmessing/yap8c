@@ -234,8 +234,8 @@ template<int SIZE> static int m_poke(lua_State *L)
 static int m_memcpy(lua_State *L)
 {
     const int to = int(lua_tointeger(L, 1)) & 0xffff, from = int(lua_tointeger(L, 2)) & 0xffff;
-    int n = int(lua_tointeger(L, 3)) & 0xffff;
-    if (!n) return 0;
+    int n = int(int16_t(lua_tointeger(L, 3)));
+    if (n <= 0) return 0; // lengths over 32767 are negative numbers, and do nothing
     charge(L, at_least(2, n / 4 * 2));
     if (n > 0x10000 - to) n = 0x10000 - to;
     if (n > 0x10000 - from) n = 0x10000 - from;
@@ -246,8 +246,8 @@ static int m_memcpy(lua_State *L)
 static int m_memset(lua_State *L)
 {
     const int to = int(lua_tointeger(L, 1)) & 0xffff;
-    int n = int(lua_tointeger(L, 3)) & 0xffff;
-    if (!n) return 0;
+    int n = int(int16_t(lua_tointeger(L, 3)));
+    if (n <= 0) return 0; // lengths over 32767 are negative numbers, and do nothing
     charge(L, at_least(2, (n + 2) / 4 * 2));
     if (n > 0x10000 - to) n = 0x10000 - to;
     std::memset(running->core().ram + to, int(lua_tointeger(L, 2)), size_t(n));
