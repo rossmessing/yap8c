@@ -559,6 +559,7 @@
 #undef LUA_NUMBER
 #undef LUA_IEEE754TRICK
 #undef LUA_MSASMTRICK
+#undef LUA_NANTRICK // yap8c: only works for doubles
 #undef LUAI_UACNUMBER
 
 #undef lua_number2str

@@ -264,3 +264,5 @@ sub('lauxlib.c', [("""        lua_pushfstring(L, "%s: %p", luaL_typename(L, idx)
           lua_pushfstring(L, "%s: %s", luaL_typename(L, idx), at);
         }
 """)])
+# GCC sets this for 32-bit PCs. It packs values into doubles, which our numbers are not.
+sub('luaconf.h', [("#undef LUA_MSASMTRICK\n", "#undef LUA_MSASMTRICK\n#undef LUA_NANTRICK // yap8c: only works for doubles\n")])

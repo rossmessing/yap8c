@@ -28,7 +28,7 @@ else ifneq (,$(filter ios-arm64 tvos-arm64,$(platform)))
   ifeq ($(IOSSDK),)
     IOSSDK := $(shell xcodebuild -version -sdk $(SDK) Path)
   endif
-  CXX = c++ -arch arm64 -isysroot $(IOSSDK) -m$(SDK)-version-min=$(if $(filter ios%,$(platform)),9.0,11.0)
+  CXX = c++ -arch arm64 -isysroot $(IOSSDK) -m$(SDK)-version-min=12.0
   FLAGS += -fPIC
   SHARED := -dynamiclib -Wl,-exported_symbol,_retro_*
 else ifneq (,$(findstring osx,$(platform)))
