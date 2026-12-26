@@ -135,6 +135,28 @@ bool Machine::load(const std::string &source)
     return load(c);
 }
 
+// A comment such as "--[[ a [[ b ]] c ]]" ends at the first "]]" in PICO-8 0.2.7, but some carts from before
+// (Birds With Guns) count on it going to the last. Empties those; false if there are none.
+static bool drop_nested_comments(std::string &code)
+{
+    bool found = false;
+    for (size_t at = 0; (at = code.find("--[[", at)) != std::string::npos; ) {
+        size_t p = at + 4;
+        bool nested = false;
+        for (int depth = 1; depth && p + 1 < code.size(); ) {
+            if (code.compare(p, 2, "[[") == 0) { ++depth; nested = true; p += 2; }
+            else if (code.compare(p, 2, "]]") == 0) { --depth; p += 2; }
+            else ++p;
+            if (!depth && nested) {
+                for (size_t i = at; i < p; ++i) if (code[i] != '\n') code[i] = ' '; // line numbers stay right
+                found = true;
+            }
+        }
+        at += 4;
+    }
+    return found;
+}
+
 bool Machine::load(const Cart &cart, const std::string &param, const std::string &crumb)
 {
     Core &c = *m_core;
@@ -166,8 +188,14 @@ bool Machine::load(const Cart &cart, const std::string &param, const std::string
     Running scope(this);
     lua_State *co = c.cart = lua_newthread(L);
     lua_setfield(L, LUA_REGISTRYINDEX, "yap8c.cart");
-    const std::string code = HEAD + cart.code + LOOP;
+    std::string code = HEAD + cart.code + LOOP;
     if (luaL_loadbuffer(co, code.data(), code.size(), "=cart") != LUA_OK) {
+        if (drop_nested_comments(code)) {
+            if (luaL_loadbuffer(co, code.data(), code.size(), "=cart") == LUA_OK) lua_remove(co, -2);
+            else lua_pop(co, 1); // the first message is the one that fits the cart
+        }
+    }
+    if (!lua_isfunction(co, -1)) {
         const char *why = lua_tostring(co, -1);
         fail(why ? why : "syntax error");
         return false;

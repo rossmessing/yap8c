@@ -33,8 +33,20 @@ static std::string play(const std::string &update, const std::string &draw, int 
     return s + (opened ? " menu +" + std::to_string(opened - first) : " no menu");
 }
 
+// What a cart leaves at 0x4300, or its error.
+static std::string left(const std::string &code)
+{
+    auto m = std::make_unique<Machine>();
+    if (!m->load(code)) return m->error;
+    m->tick();
+    return std::to_string(m->core().ram[0x4300]);
+}
+
 int main()
 {
+    expect("comment in a comment", left("--[[ a\n[[ b ]]) c\n--]]\npoke(0x4300,7)"), "7");
+    expect("comments apart", left("--[[ a [[ b ]]\npoke(0x4300,7)\n--]]"), "7");
+    expect("another error", left("--[[ a\n[[ b ]]) c\n--]]\npoke(0x4300,7"), "cart:2: unexpected symbol near ')'");
     expect("menu", play("", "", 3), "+0 menu +0");
     expect("kept away before", play("poke(0x5f30,1)", "", 3), "+0 no menu");
     expect("kept away in the same update", play("if btn(6) then poke(0x5f30,1) end", "", 3), "+0 no menu");
