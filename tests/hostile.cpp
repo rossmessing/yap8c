@@ -31,10 +31,10 @@ int main(int argc, char **argv)
 
     // Memory almost full, then a call that wants a lot of stack.
     const std::string fill = "t={} for size in all({4096,512,64}) do while stat(99)<LIMIT-size/32 do local u={} for i=1,size do u[i]=i end add(t,u) end end\n";
-    for (const char *limit : {"3500", "3600", "3700", "3800"}) {
+    for (const char *limit : {"3500", "3600", "3700", "3800", "3840"}) {
         const std::string full = fill.substr(0, fill.find("LIMIT")) + limit + fill.substr(fill.find("LIMIT") + 5);
         const bool stopped = !play(full + "ord(\"a\",1,32767)")->error.empty();
-        CHECK(stopped || std::strcmp(limit, "3800")); // with less in use it may fit
+        CHECK(stopped || sizeof(void *) == 4 || std::strcmp(limit, "3800")); // with less in use it may fit, and 32-bit values are smaller
         play(full + "c=cocreate(function(...) yield() end) coresume(c,unpack(split(sub(\"" + std::string(400, ',') + "\",1,199))))");
         play(full + "a=chr(unpack(t[1])) b=pack(unpack(t[1])) c=split(a,1)");
     }
