@@ -266,3 +266,5 @@ sub('lauxlib.c', [("""        lua_pushfstring(L, "%s: %p", luaL_typename(L, idx)
 """)])
 # GCC sets this for 32-bit PCs. It packs values into doubles, which our numbers are not.
 sub('luaconf.h', [("#undef LUA_MSASMTRICK\n", "#undef LUA_MSASMTRICK\n#undef LUA_NANTRICK // yap8c: only works for doubles\n")])
+# 65537 is 1 to our numbers. Looked up as 65537 it's never found, so the table was rebuilt on every add().
+sub('ltable.c', [('void luaH_setint (lua_State *L, Table *t, int key, TValue *value) {\n', 'void luaH_setint (lua_State *L, Table *t, int key, TValue *value) {\n  if (key > 0xffff) key -= 0x10000;  /* yap8c: the same number, or a full table is rebuilt every time */\n')])

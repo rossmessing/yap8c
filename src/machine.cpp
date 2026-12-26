@@ -51,7 +51,7 @@ struct Header {
 static uint32_t layout()
 {
     // The first number is a revision: raise it when saved tables or fields change their meaning.
-    const uint32_t sizes[] = {8, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
+    const uint32_t sizes[] = {9, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
                               sizeof(TValue), sizeof(Node), sizeof(Proto), sizeof(CallInfo), OP_EXTRAARG,
                               // sizes alone can stay the same when a field is added
                               offsetof(Core, ticks), offsetof(Core, looped), offsetof(Core, saving), offsetof(Core, held), offsetof(Core, mouse_x), offsetof(Core, name),
@@ -596,7 +596,7 @@ void Machine::video(uint16_t *out, size_t pitch) const
         }
     }
     if (!c.paused) return;
-    static thread_local uint8_t box[0x10000];
+    static thread_local uint8_t box[RAM_SIZE];
     std::memset(box, 0, sizeof(box));
     reset_draw_state(box);
     int rows[7], x, y;

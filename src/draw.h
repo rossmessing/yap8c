@@ -9,6 +9,30 @@ namespace yap8c {
 
 struct Sound;
 
+// PICO-8 keeps the text cursor as whole numbers. The low bytes show at 0x5f24 (home), 0x5f26 and 0x5f27;
+// the high bytes are here, behind the memory a cart can see, until something is written to the low ones.
+constexpr size_t RAM_SIZE = 0x10010;
+inline uint8_t &cursor_high(uint8_t *ram, int at) { return ram[0x10000 + (at & 3)]; }
+inline int get_cursor(uint8_t *ram, int at) { return int16_t(cursor_high(ram, at) << 8 | ram[at]); }
+inline void set_cursor(uint8_t *ram, int at, int v) { ram[at] = uint8_t(v); cursor_high(ram, at) = uint8_t(v >> 8); }
+inline void wrote(uint8_t *ram, int at, int n) // the cart wrote n bytes at `at`
+{
+    if (at < 0x5f28 && at + n > 0x5f24) for (int i = 0x5f24; i < 0x5f28; ++i) if (i >= at && i < at + n) cursor_high(ram, i) = 0;
+}
+
+struct TextStyle { bool pad = true, wide = false, tall = false, solid = false, invert = false, stripe = false, dots = false, under = false, custom = false; };
+// Everything print() knows between two characters, so that it can pause.
+struct TextState {
+    TextStyle st;
+    int cw = 0, ch = 0, cw2 = 0, tab = 0, ox = 0, oy = 0;
+    int fg = 0, bg = 0, x = 0, y = 0, far = 0, homex = 0, homey = 0, wrap = 0, tallest = 0, last = 4, cost = 76;
+    int letter_x = 0, letter_y = 0, home = 0; // where the last letter went; what to leave at 0x5f24
+    int outline = 0, outline_fg = 0, top = 0;
+    int slow = 0, wait = 0;    // frames after each letter, and frames to wait now
+    uint32_t at = 0;           // how far it got
+    bool hollow = false, placed = false, ending = true, waited = false;
+};
+
 struct Ink { uint8_t on, off; uint16_t pattern; bool clear, invert; }; // off: colour of pattern bits that are 1
 
 struct Draw {
@@ -46,6 +70,10 @@ struct Draw {
 
     // Text. Returns the cost; the cursor position after printing goes to endx, endy.
     int print(const char *s, size_t n, bool placed, int32_t x, int32_t y, int &endx, int &endy, Sound *sound = nullptr);
+    // The same in parts: goes on until the end (true), or until t.wait frames should pass (false).
+    void begin_text(TextState &t, bool placed, int32_t x, int32_t y);
+    bool go_on(TextState &t, const char *s, size_t n, Sound *sound);
+    int end_text(TextState &t, int &endx, int &endy); // the cost
 
     void raw(int x, int y, int c);     // clipped already
     void span(int ax, int bx, int y, const Ink &k);

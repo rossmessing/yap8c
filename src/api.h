@@ -10,6 +10,7 @@ extern const size_t api_hidden_count;
 int api_flip(lua_State *L);
 int api_step(lua_State *L);
 int api_due(lua_State *L);
+int print_continue(lua_State *L);
 void open_draw_api(lua_State *L);
 enum Request { NOTHING, FLIPPED, RESTART, LOAD, BACK, STOP };
 Machine *machine_of(lua_State *L); // valid only while a cart is running

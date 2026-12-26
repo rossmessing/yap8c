@@ -28,6 +28,10 @@ static void pass(double ms)
     static uint8_t buf[1 << 16];
     int n;
     now_ms += ms;
+    if (now_ms >= 1100 + 1000 * (getenv("WATCH_SECONDS") ? atof(getenv("WATCH_SECONDS")) : 20)) { /* no picture came to stop at */
+        if (out) fclose(out);
+        fprintf(stderr, "watch: done, %d updates\n", shown); fflush(NULL); _exit(0);
+    }
     if (paused || !spec.callback) return;
     due += spec.freq * ms / 1000;
     n = (int)due; due -= n; n *= spec.channels * 2;
@@ -55,6 +59,8 @@ int SDL_UpdateTexture(void *t, const void *q, const void *px, int pitch)
     if (now_ms >= 1000 + 1000 * (getenv("WATCH_SECONDS") ? atof(getenv("WATCH_SECONDS")) : 20)) { fclose(out); fprintf(stderr, "watch: done, %d updates\n", shown); fflush(NULL); _exit(0); }
     return 0;
 }
+/* a cart that has nothing more to say can end the recording: extcmd("set_title","stop watching") */
+void SDL_SetWindowTitle(void *w, const char *title) { (void)w; if (title && strstr(title, "stop watching")) { if (out) fclose(out); fprintf(stderr, "watch: stopped by the cart\n"); fflush(NULL); _exit(0); } }
 void SDL_RenderPresent(void *r) { (void)r; }
 void SDL_GL_SwapWindow(void *w) { (void)w; }
 

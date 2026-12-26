@@ -521,6 +521,7 @@ TValue *luaH_set (lua_State *L, Table *t, const TValue *key) {
 
 
 void luaH_setint (lua_State *L, Table *t, int key, TValue *value) {
+  if (key > 0xffff) key -= 0x10000;  /* yap8c: the same number, or a full table is rebuilt every time */
   const TValue *p = luaH_getint(t, key);
   TValue *cell;
   if (p != luaO_nilobject)

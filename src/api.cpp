@@ -39,7 +39,13 @@ static int co_done(lua_State *L, lua_State *co, int status)
         luaL_checkstack(L, n + 1, "too many results");
         lua_pushboolean(L, 1);
         lua_xmove(co, L, n);
-        return n + 1;
+        // PICO-8 passes the results through a table and back. If the last is nil, what is left is what #table finds.
+        if (!n || !lua_isnil(L, -1)) return n + 1;
+        const int first = lua_gettop(L) - n;
+        int i = 0, j = n + 1;
+        while (j - i > 1) { const int m = (i + j) / 2; if (lua_isnil(L, first + m - 1)) j = m; else i = m; }
+        lua_settop(L, first + i - 1);
+        return i;
     }
     lua_pushboolean(L, 0);
     lua_xmove(co, L, 1);
@@ -222,11 +228,12 @@ template<int SIZE> static int m_poke(lua_State *L)
 {
     uint8_t *ram = running->core().ram;
     uint32_t at = uint32_t(lua_tointeger(L, 1));
-    const int n = lua_gettop(L) - 1;
+    const int n = std::max(lua_gettop(L) - 1, 1); // poke(a) writes a 0
     charge(L, at_least(0, 2 * n - 4));
     for (int i = 0; i < n; ++i) {
         uint32_t v = uint32_t(lua_tonumber(L, i + 2).bits());
         if (SIZE != 4) v >>= 16;
+        if ((at & 0xffff) - 0x5f20 < 8) wrote(ram, int(at & 0xffff), SIZE);
         for (int b = 0; b < SIZE; ++b) ram[at++ & 0xffff] = uint8_t(v >> 8 * b);
     }
     return 0;
@@ -241,6 +248,7 @@ static int m_memcpy(lua_State *L)
     if (n > 0x10000 - to) n = 0x10000 - to;
     if (n > 0x10000 - from) n = 0x10000 - from;
     std::memmove(running->core().ram + to, running->core().ram + from, size_t(n));
+    if (to != from) wrote(running->core().ram, to, n);
     return 0;
 }
 
@@ -252,6 +260,7 @@ static int m_memset(lua_State *L)
     charge(L, at_least(2, (n + 2) / 4 * 2));
     if (n > 0x10000 - to) n = 0x10000 - to;
     std::memset(running->core().ram + to, int(lua_tointeger(L, 2)), size_t(n));
+    wrote(running->core().ram, to, n);
     return 0;
 }
 
@@ -368,6 +377,7 @@ static const luaL_Reg api[] = {
 const void *const api_hidden[] = {
     reinterpret_cast<const void *>(co_continue), reinterpret_cast<const void *>(all_next),
     reinterpret_cast<const void *>(api_step), reinterpret_cast<const void *>(api_due),
+    reinterpret_cast<const void *>(print_continue),
     reinterpret_cast<const void *>(yap8c_basecont[0]), reinterpret_cast<const void *>(yap8c_basecont[1]),
     reinterpret_cast<const void *>(yap8c_basecont[2]),
 };

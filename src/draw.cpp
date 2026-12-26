@@ -16,6 +16,7 @@ void reset_draw_state(uint8_t *ram)
     uint8_t rng[8];
     std::memcpy(rng, ram + 0x5f44, 8);
     std::memset(ram + 0x5f00, 0, 0x80);
+    wrote(ram, 0x5f00, 0x80);
     std::memcpy(ram + 0x5f44, rng, 8);
     for (int i = 0; i < 16; ++i) ram[0x5f00 + i] = ram[0x5f10 + i] = uint8_t(i);
     ram[0x5f00] = 0x10;
@@ -113,7 +114,8 @@ void Draw::span(int ax, int bx, int y, const Ink &k)
 int Draw::cls(int c)
 {
     std::memset(screen, (c & 15) * 0x11, 0x2000);
-    ram[0x5f20] = ram[0x5f21] = ram[0x5f24] = ram[0x5f26] = ram[0x5f27] = 0;
+    ram[0x5f20] = ram[0x5f21] = 0;
+    for (int at : {0x5f24, 0x5f26, 0x5f27}) set_cursor(ram, at, 0);
     ram[0x5f22] = ram[0x5f23] = 128;
     return 2048;
 }

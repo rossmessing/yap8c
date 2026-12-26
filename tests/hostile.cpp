@@ -51,6 +51,9 @@ int main(int argc, char **argv)
         CHECK(m->core().ram[0x4300] != down); // goes on
     }
 
+    // A list with every whole number in it.
+    play("x={} for i=1,32767 do add(x,1) end for i=1,32767 do add(x,1) end for i=1,20000 do add(x,1) end while true do end", 60);
+
     // The cycle count neither runs backwards nor wraps.
     play("while true do ord(\"a\",1,-32768) end");
     play("s=\"\" for i=1,16 do s..=\"\\n\" end for i=1,12 do s..=s end print(s) while true do end");

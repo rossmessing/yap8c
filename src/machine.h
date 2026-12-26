@@ -2,6 +2,7 @@
 #pragma once
 #include "arena.h"
 #include "cart.h"
+#include "draw.h"
 #include "sound.h"
 #include <functional>
 #include <map>
@@ -55,7 +56,8 @@ struct Core {
     uint8_t rom[Cart::DATA];        // cstore() changes it, so it belongs here
     uint8_t shown[0x2000];          // the last presented screen
     uint8_t shown_regs[0x80];       // and the registers that affect its look
-    alignas(16) uint8_t ram[0x10000];
+    TextState text;                 // what print() was doing when it paused
+    alignas(16) uint8_t ram[RAM_SIZE];
 };
 
 class Machine {
