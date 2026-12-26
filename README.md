@@ -29,6 +29,16 @@ block and uses only whole numbers, so states restore it exactly on every device.
     ./build/yap8c_host build/yap8c_libretro.dylib cart.p8.png   # .so on Linux
 
 The core is `build/yap8c_libretro`, its description `dist/yap8c_libretro.info`.
+
+### Android
+
+`tools/build_android.sh` builds `build/android/arm64-v8a/yap8c_libretro_android.so`. Copy it to the device, then in
+RetroArch choose **Load Core > Install or Restore a Core**.
+
+If `.p8` files don't show up, turn off **Settings > File Browser > Filter Unknown Extensions**. RetroArch learns which
+files a core opens from its description file, and installing a core by hand leaves that out. On Android it lives in
+RetroArch's private folder, where we can't copy it. Loading the core first doesn't help. For a release, the description
+has to be in libretro's own collection (`dist/info` in libretro-super), so RetroArch can download it.
 For H700 handhelds with muOS: `tools/build_cube.sh`, then `tools/install_cube.sh`.
 
 `tools/check_carts.sh FOLDER` plays every cart in a folder, checking save states on the
