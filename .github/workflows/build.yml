@@ -49,6 +49,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: windows-x64, path: yap8c_libretro.dll, if-no-files-found: error}
 
+  windows-i686: # GitHub's Windows machines have no 32-bit compiler, so this is built on Linux and not run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-i686
+      - run: make -j4 platform=win32 CXX=i686-w64-mingw32-g++
+      - run: file yap8c_libretro.dll | grep PE32 && i686-w64-mingw32-objdump -p yap8c_libretro.dll | grep retro_run
+      - uses: actions/upload-artifact@v4
+        with: {name: windows-i686, path: yap8c_libretro.dll, if-no-files-found: error}
+
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
