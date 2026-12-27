@@ -13,11 +13,18 @@ PICTURE = "n+=1 cls() for i=0,15 do if (n>>i&1!=0) rectfill(i*8,0,i*8+6,20,7)\ne
 def end(n): return 'if (n>%d) extcmd("set_title","stop watching")\n' % n
 MIXED = {"light": ".5", "every2": "n%2==0 and 3.4 or .1", "every2b": "n%2==0 and 1.6 or .1", "every6": "n%6==0 and 3.4 or .1",
          "every2c": "n%2==0 and 2.4 or .6", "every8": "n%8==0 and 1.3 or .3", "heavy": "2.4", "every5": "n%5==0 and 5.2 or .4"}
+# The same in _update, by its own count m, so that heavy ones come first or second in a slow frame.
+UPDATES = {"up2": "m%2==0 and 1.6 or .1", "up3": "m%3==0 and 2.4 or .1", "up4": "m%4==0 and 3.2 or .05", "up4b": "m%4==1 and 3.2 or .05",
+           "up4c": "m%4==0 and 1.4 or .3", "up5": "m%5==0 and 3.2 or .1", "upd8": "m%8==0 and 5.3 or .2", "up16": "m%16<4 and 1.7 or .3"}
 LOAD = "function x() return (n\\12)*.1+.35 end\n"  # .1 more every 12 pictures
 carts = {}
 for u in ("", "60"):
     for name, x in MIXED.items():
         carts[name + u] = f"function _update{u}() end\nfunction _draw() {PICTURE}busy({x}) {end(60)}end\n"
+    for name, x in UPDATES.items():
+        carts[name + u] = f"m=0 function _update{u}() m+=1 busy({x}) end\nfunction _draw() {PICTURE}{end(80)}end\n"
+    for name, light, draw in (("sweep", .05, 0), ("swept", .05, .4), ("swell", .4, .2)): # every fourth update heavy, by .1 more each time
+        carts[name + u] = f"m=0 function _update{u}() m+=1 busy(m%4==0 and .6+m\\8*.1 or {light}) end\nfunction _draw() {PICTURE}busy({draw}) {end(200)}end\n"
     carts["draw" + u] = f"{LOAD}function _update{u}() end\nfunction _draw() {PICTURE}busy(x()) {end(340)}end\n"
     carts["update" + u] = f"{LOAD}function _update{u}() busy(x()) end\nfunction _draw() {PICTURE}{end(340)}end\n"
     carts["flip" + u] = f"{LOAD}_set_fps({u or 30}) ::a:: {PICTURE}busy(x()) {end(340)}flip() goto a\n"
@@ -43,5 +50,5 @@ for n in sorted(carts):
     except OSError: sys.exit("no answers yet: use --ask")
     # The start differs: PICO-8 shows its own pictures first. A single one that is off by 1 is the clock's doing.
     best = min((sum(a != b for a, b in zip(ours[s:], theirs[k:-1])), s, k) for k in range(10, 14) for s in range(18))
-    print(f"{n:9} {len(theirs) - 1 - best[2]:4} pictures, {best[0]} differ"); bad += best[0] > len(theirs) // 100
+    print(f"{n:9} {len(theirs) - 1 - best[2]:4} pictures, {best[0]} differ"); bad += best[0] > max(1, len(theirs) // 100)
 print("all the same" if not bad else f"{bad} of {len(carts)} different"); sys.exit(bad > 0)

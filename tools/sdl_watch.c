@@ -27,14 +27,17 @@ void SDL_CloseAudio(void) { paused = 1; }
 static void pass(double ms)
 {
     static uint8_t buf[1 << 16];
+    static double heard;
     int n;
     now_ms += ms;
     if (now_ms >= 1100 + 1000 * (getenv("WATCH_SECONDS") ? atof(getenv("WATCH_SECONDS")) : 20)) { /* no picture came to stop at */
         if (out) fclose(out);
         fprintf(stderr, "watch: done, %d updates\n", shown); fflush(NULL); _exit(0);
     }
-    if (paused || !spec.callback) return;
-    due += spec.freq * ms / 1000;
+    if (paused || !spec.callback) { heard = now_ms; return; }
+    /* Also for the time that reading the clock took. A picture takes 16.79 ms on this clock and should get 1/60 s of sound. */
+    due += spec.freq * (now_ms - heard) / 1000 * (1000 / 60. / 16.79);
+    heard = now_ms;
     n = (int)due; due -= n; n *= spec.channels * 2;
     if (n > 0 && n <= (int)sizeof buf) {
         /* WATCH_SOUND: a file for all sound, from 1 s on this clock */
@@ -89,7 +92,8 @@ int SDL_UpdateTexture(void *t, const void *q, const void *px, int pitch)
 }
 /* a cart that has nothing more to say can end the recording: extcmd("set_title","stop watching") */
 /* once the cart printed "start playing", which costs it only two tokens */
-static void hear(const char *s) { if (s && strstr(s, "start playing")) playing = 1; }
+static int updates; /* lines "u ...", which a cart prints at every update for WATCH_STEPS */
+static void hear(const char *s) { if (s && strstr(s, "start playing")) playing = 1; if (s && s[0] == 'u' && s[1] == ' ') ++updates; }
 int puts(const char *s) { hear(s); return fputs(s, stdout) < 0 || putchar('\n') < 0 ? -1 : 1; }
 int printf(const char *f, ...) { va_list a; char b[4096]; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); hear(b); return fputs(b, stdout) < 0 ? -1 : (int)strlen(b); }
 void SDL_SetWindowTitle(void *w, const char *title) { (void)w; if (title && !strcmp(title, "stop watching")) { if (out) fclose(out); fprintf(stderr, "watch: stopped by the cart\n"); fflush(NULL); _exit(0); } }
@@ -131,6 +135,14 @@ static int play_key(void *e)
         if (f) { step = malloc(sizeof *step * 200000); while (steps < 200000 && fscanf(f, "%d %x %d %d", &step[steps].fresh, &step[steps].hash, &step[steps].since, &step[steps].down) == 4) ++steps; fclose(f); }
     }
     if (!playing) return 0;
+    if (getenv("WATCH_STEPS")) { /* a file with the buttons for each update, for carts that print a line at every one */
+        static int *all, count = -1;
+        if (count < 0) {
+            FILE *f = fopen(getenv("WATCH_STEPS"), "r"); count = 0;
+            if (f) { all = malloc(sizeof *all * 200000); while (count < 200000 && fscanf(f, "%d", &all[count]) == 1) ++count; fclose(f); }
+        }
+        if (updates < count) want = all[updates];
+    } else
     /* a picture that never comes must not stop it all */
     if (next < steps && fresh + 2 * (step[next].fresh > 0) >= abs(step[next].fresh) && (up == step[next].hash || fresh > abs(step[next].fresh) + 20) && now_ms - up_since > step[next].since + late) {
         want = step[next++].down; fresh = 0; ++pressed;

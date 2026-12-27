@@ -60,6 +60,18 @@ int main(int argc, char **argv)
     // frame was. PICO-8 reads the buttons shortly before or after it shows the last frame, so what counts is the one before that,
     // and a moment that is clear of both. A frame of PICO-8 takes 33.58 ms on the clock of sdl_watch.c. A minus: this picture was also there a moment ago, so the number must be right.
     std::FILE *keys = std::getenv("KEYS") ? std::fopen(std::getenv("KEYS"), "w") : nullptr;
+    // STEPS=file: the buttons at each update, for a cart that prints a line "u ..." at every one.
+    const char *steps = std::getenv("STEPS");
+    std::vector<int> step;
+    size_t printed = 0; // such lines, before those still in m->output
+    auto lines = [&] {
+        size_t n = 0;
+        for (size_t i = 0; i < m->output.size(); i = m->output.find('\n', i) + 1) {
+            n += !m->output.compare(i, 2, "u ");
+            if (m->output.find('\n', i) == std::string::npos) break;
+        }
+        return n;
+    };
     uint32_t updates = 0, fresh = 0, hash = 0, earlier[2] = {}; // the two pictures before
     const bool mask = std::getenv("MASK"); // leave out the corner where PICO-8 shows a disc while it changes carts
     uint32_t before = 0, last_time = 0; // how long the earlier carts played, and this one
@@ -82,6 +94,7 @@ int main(int argc, char **argv)
             std::fprintf(keys, "%s%u %08x %u %u\n", fresh > 1 && hash == earlier[1] ? "-" : "", unsigned(fresh), unsigned(hash), unsigned((updates - 1) * (c.fps == 60 ? 16.79 : 33.58) + (c.fps == 60 ? 3 : 13)), down[0] & 63);
             fresh = 0;
         }
+        if (steps) step.resize(printed + lines() + 1, step.empty() ? 0 : step.back()), step.back() = down[0] & 63;
         std::memset(buttons, 0, 8);
         for (int p = 0; p < 2; ++p) buttons[p] = down[p] & ~(stale[p] &= down[p]);
         if (check < play.checks.size() && play.checks[check].time <= time) {
@@ -99,6 +112,7 @@ int main(int argc, char **argv)
         m->tick();
         if (sound) std::fwrite(c.heard, sizeof c.heard[0], c.heard_count, sound);
         std::fwrite(m->output.data(), 1, m->output.size(), stdout);
+        if (steps) printed += lines();
         m->output.clear();
         if (!show) continue;
         uint16_t px[128 * 128];
@@ -119,6 +133,7 @@ int main(int argc, char **argv)
     if (pics) std::fclose(pics);
     if (sound) std::fclose(sound);
     if (keys) std::fclose(keys);
+    if (std::FILE *f = steps ? std::fopen(steps, "w") : nullptr) { for (int s : step) std::fprintf(f, "%d\n", s); std::fclose(f); }
     if (asked) std::fclose(asked);
     if (!m->error.empty()) std::printf("error: %s\n", m->error.c_str());
     if (!show) std::printf("%s: %zu of %zu checks the same, %.1f of %.1f seconds\n", play.cart.c_str(), check - wrong, play.checks.size(), now60() / 60., play.end / 60.);

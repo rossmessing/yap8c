@@ -64,9 +64,10 @@ def read(play):
         else: out[w] = rest
     return out
 
-def wrap(cart, play, to, large=False):
+def wrap(cart, play, to, large=False, count=False):
     """The cart with its random numbers and, if there is room, its buttons fixed. PICO-8 allows 8192 tokens in all.
-    In large ones sdl_watch.c presses keys instead, when PICO-8 shows the picture that yap8c showed at that moment."""
+    In large ones sdl_watch.c presses keys instead, when PICO-8 shows the picture that yap8c showed at that moment,
+    or, with count, at the same update: the cart prints a line at each."""
     text = subprocess.run([B + "/yap8c_run", "--text", cart], capture_output=True).stdout
     code = text.partition(b"__lua__\n")[2].partition(b"\n__gfx__")[0]
     # Times lie just before the moment they mean, so that rounding can't move them by an update.
@@ -76,10 +77,16 @@ def wrap(cart, play, to, large=False):
     shim = SHIM % (ev + ("," if ev else "") + "32767,0", at(int(play["end"])), 60 // step, seed >> 16, seed & 0xffff)
     if large:
         shim = 'srand"0x%04x.%04x" printh"start playing" ' % (seed >> 16, seed & 0xffff)
+        # f("text") and f"text" are the same program, and the second is a token less. That makes room in full carts.
+        head, mark, rest = text.partition(b"__lua__\n"); lua, gfx, data = rest.partition(b"\n__gfx__")
+        if large >= 2: lua = re.sub(rb"""(?<![\w.:])(?!(?:if|and|or|not|return|while|until|in|elseif)\b)(\w+)\(("[^"\\\n]*")\)""", rb"\1\2", lua, count=40)
+        if large == 3: lua = re.sub(rb"""(?m)^[ \t]*(?:sfx|music)(?:\([^()\n]*\)|"[^"\n]*")[ \t]*$""", b"", lua, count=6) # still full: do without a sound or two, in both
+        if count: lua = re.sub(rb"function\s+_update(?:60)?\(\)|\b_update(?:60)?\s*=\s*function\(\)", rb'\g<0> printh"u " ', lua)
+        text = head + mark + lua + gfx + data
     open(to, "wb").write(text.replace(b"__lua__\n", b"__lua__\n" + shim.encode(), 1))
 
 def theirs(name, play, large, env={}, cart=None):
-    if large: env = dict(env, WATCH_PLAY=f"{O}/{name}.p8.keys")
+    if large: env = dict({"WATCH_PLAY": f"{O}/{name}.p8.keys"} if "WATCH_STEPS" not in env else {}, **env)
     if cart: env = dict(env, WATCH_MASK=1)
     seconds = int(play["end"]) / 60
     for k, v in play["save"].items(): # as PICO-8 writes them
@@ -120,9 +127,9 @@ def go(play):
         print("again in yap8c:", subprocess.run([B + "/yap8c_replay", cart, play], capture_output=True, text=True, errors="replace").stdout.strip().split("\n")[-1])
     several = gather(cart, play, p, name)
     if several: os.environ["MASK"] = "1"; print("with", ", ".join(sorted(set(os.listdir(os.path.dirname(several))) - {p["cart"]})))
-    for large in (True,) if several or os.environ.get("ONLY_KEYS") else (False, True):
-        if not several: wrap(cart, p, f"{O}/{name}.p8", large)
-        t0 = time.time(); large and ours(name, play, large, {"KEYS": f"{O}/{name}.p8.keys"}, several); theirs(name, p, large, {}, several); t1 = time.time(); large or ours(name, play, large)
+    for large in (1,) if several or os.environ.get("ONLY_KEYS") else (False, 1, 2, 3):
+        if not several: wrap(cart, p, f"{O}/{name}.p8", large, bool(large))
+        t0 = time.time(); large and ours(name, play, large, {"KEYS": f"{O}/{name}.p8.keys", "STEPS": f"{O}/{name}.p8.steps"}, several); theirs(name, p, large, {}, several); t1 = time.time(); large or ours(name, play, large)
         a, b = pics(f"{O}/{name}.our"), pics(f"{O}/{name}.their")
         if len(b) > 60 and {x[0] for x in b[60:]} & {x[0] for x in a}: break # else it was too large, and PICO-8 stayed on its prompt
     late = 0
@@ -130,16 +137,17 @@ def go(play):
         # The moment that PICO-8 reads the buttons varies a little between carts. If they agree with any, they agree.
         best = None
         # After it loaded another cart, PICO-8 also drops a picture now and then, at other places in each run.
-        for ms in (0, 1, 2, 3, 4, 5, 6) if several else (0, 8, 16, 24, -8, 33):
-            if ms: theirs(name, p, large, {"WATCH_LATE": ms}, several)
+        steps = {"WATCH_STEPS": f"{O}/{name}.p8.steps"}; press = lambda ms: steps if ms == "steps" else {"WATCH_LATE": ms}
+        for ms in (0, 1, 2, 3, 4, 5, 6) if several else (0, "steps", 8, 16, 24, -8, 33):
+            if ms: theirs(name, p, large, press(ms), several)
             b = pics(f"{O}/{name}.their"); d = compare(a, b); d = [x for x in d if x[0] >= 20 or x[2] > 5]
             score = (d[0][0] if d else 1 << 30, -len(d))
             if not best or score > best[0]: best = (score, ms)
             if not d: break
             if len(b) < 60 or not {x[0] for x in b[60:]} & {x[0] for x in a}: break
         late = best[1]
-        if ms != late: theirs(name, p, large, {"WATCH_LATE": late}, several); b = pics(f"{O}/{name}.their")
-        print(f"(with keys, {late} ms late)")
+        if ms != late: theirs(name, p, large, press(late), several); b = pics(f"{O}/{name}.their")
+        print("(with keys, by update)" if late == "steps" else f"(with keys, {late} ms late)")
     bad = []
     for who, f in (("PICO-8", ".their"), ("yap8c", ".our")):
         bad = [l.strip() for l in open(f"{O}/{name}{f}", errors="replace") if re.search("error|too large|too many", l)]
@@ -151,7 +159,7 @@ def go(play):
     for x in d[:6]: print("   ours %d-%d, theirs %d-%d" % (x[0], x[0] + x[2] - 1, x[1], x[1] + x[3] - 1))
     if d: # the first place, whole
         w = [int(x) for x in os.environ["AT"].split(",")] if "AT" in os.environ else d[0]
-        theirs(name, p, large, {"WATCH_LATE": late, "WATCH_FROM": max(w[1] - 1, 0), "WATCH_COUNT": 6}, several); ours(name, play, large, {"FROM": max(w[0] - 1, 0), "COUNT": 6}, several)
+        theirs(name, p, large, {**(press(late) if large else {}), "WATCH_FROM": max(w[1] - 1, 0), "WATCH_COUNT": 6}, several); ours(name, play, large, {"FROM": max(w[0] - 1, 0), "COUNT": 6}, several)
         x, y = (open(f"{O}/{name}{f}.raw", "rb").read() for f in (".their", ".our"))
         ps = []
         for i in range(min(len(x), len(y)) // 16384):
