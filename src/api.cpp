@@ -160,53 +160,62 @@ static int t_deli(lua_State *L)
     return i >= 1 && i <= n ? remove_at(L, i, n) : 0;
 }
 
+// Pushes item i of what all() goes through: a table's, or a string's letter.
+static void push_item(lua_State *L, int i)
+{
+    const int from = lua_upvalueindex(1);
+    if (lua_istable(L, from)) { lua_rawgeti(L, from, i); return; }
+    size_t n;
+    const char *s = lua_tolstring(L, from, &n);
+    if (i >= 1 && size_t(i) <= n) lua_pushlstring(L, s + i - 1, 1);
+    else lua_pushnil(L);
+}
+
+// What PICO-8 charges for a pass depends on whether it steps on, how many holes it skips, and if it is the end.
 static int all_next(lua_State *L)
 {
     int i = lua_tonumber(L, lua_upvalueindex(2)).bits(); // as bits: tables can have more than 32767 items
     lua_settop(L, 0);
-    lua_rawgeti(L, lua_upvalueindex(1), i);
-    if (i == 0 || lua_rawequal(L, 1, lua_upvalueindex(3))) ++i; // else it was deleted
+    push_item(L, i);
+    int cost = -5;
+    if (lua_rawequal(L, 1, lua_upvalueindex(3))) { ++i; cost = 0; } // else it was deleted, or this is the first
     lua_settop(L, 0);
-    lua_rawgeti(L, lua_upvalueindex(1), i);
-    if (lua_isnil(L, -1)) { // the end, or a hole to step over
+    push_item(L, i);
+    for (const int n = int(lua_rawlen(L, lua_upvalueindex(1))); lua_isnil(L, 1) && i <= n; cost += 21) { // a hole
         lua_settop(L, 0);
-        for (const int n = int(lua_rawlen(L, lua_upvalueindex(1))); ++i <= n; ) {
-            lua_rawgeti(L, lua_upvalueindex(1), i);
-            if (!lua_isnil(L, -1)) break;
-            lua_settop(L, 0);
-        }
+        push_item(L, ++i);
     }
     lua_pushnumber(L, z8::fix32::frombits(i));
     lua_replace(L, lua_upvalueindex(2));
-    // PICO-8 charges for the end of the loop, and refunds passes 2 to 16.
-    const int passes = int(lua_tointeger(L, lua_upvalueindex(4)));
-    if (lua_gettop(L) == 0) {
-        charge(L, passes ? 26 : 13);
-        return 0;
-    }
-    if (passes < 16) {
-        if (passes) charge(L, -2);
-        lua_pushinteger(L, passes + 1);
-        lua_replace(L, lua_upvalueindex(4));
-    }
-    lua_pushvalue(L, -1);
+    const bool end = lua_isnil(L, 1);
+    charge(L, end ? cost + 8 : cost);
+    lua_pushvalue(L, 1);
     lua_replace(L, lua_upvalueindex(3));
-    return 1;
+    return end ? 0 : 1;
+}
+
+static int all_none(lua_State *L)
+{
+    charge(L, 2);
+    return 0;
 }
 
 static int t_all(lua_State *L)
 {
     lua_settop(L, 1);
-    if (!lua_istable(L, 1)) { // nothing, or a string, has nothing in it
-        if (!lua_isnil(L, 1) && lua_type(L, 1) != LUA_TSTRING) return luaL_error(L, "attempt to index a %s value", luaL_typename(L, 1));
-        lua_settop(L, 0);
-        lua_newtable(L);
+    const bool nothing = lua_isnil(L, 1);
+    if (!nothing && !lua_istable(L, 1) && lua_type(L, 1) != LUA_TSTRING)
+        return luaL_error(L, "attempt to index a %s value", luaL_typename(L, 1));
+    const int n = nothing ? 0 : int(lua_rawlen(L, 1));
+    if (!n) {
+        charge(L, nothing ? 6 : 10);
+        lua_pushcfunction(L, all_none);
+        return 1;
     }
-    charge(L, -1);
-    lua_pushinteger(L, 0);
+    charge(L, 24 - 2 * std::min(n, 16)); // the first 16 items are cheaper
+    lua_pushnumber(L, z8::fix32::frombits(1));
     lua_pushnil(L);
-    lua_pushinteger(L, 0);
-    lua_pushcclosure(L, all_next, 4);
+    lua_pushcclosure(L, all_next, 3);
     return 1;
 }
 

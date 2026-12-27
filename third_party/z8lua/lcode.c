@@ -294,8 +294,7 @@ static int addk (FuncState *fs, TValue *key, TValue *v) {
   Proto *f = fs->f;
   int k, oldsize;
   if (ttisnumber(idx)) {
-    lua_Number n = nvalue(idx);
-    lua_number2int(k, n);
+    k = 0;  /* yap8c: PICO-8 only ever finds the first one again, and what comes after 256 is slower */
     if (luaV_rawequalobj(&f->k[k], v))
       return k;
     /* else may be a collision (e.g., between 0.0 and "\0\0\0\0\0\0\0\0");
@@ -728,7 +727,7 @@ static void codearith (FuncState *fs, OpCode op,
   if (constfolding(op, e1, e2))
     return;
   else {
-    int o2 = (op != OP_UNM && op != OP_BNOT && op != OP_LEN) ?
+    int o2 = (op != OP_UNM && op != OP_LEN) ?
              luaK_exp2RK(fs, e2) : 0;
     int o1 = luaK_exp2RK(fs, e1);
     if (o1 > o2) {
@@ -776,12 +775,8 @@ void luaK_prefix (FuncState *fs, UnOpr op, expdesc *e, int line) {
       break;
     }
     case OPR_BNOT: {
-      if (isnumeral(e))  /* bnot constant? */
-        e->u.nval = luai_numbnot(NULL, e->u.nval);  /* fold it */
-      else {
-        luaK_exp2anyreg(fs, e);
-        codearith(fs, OP_BNOT, e, &e2, line);
-      }
+      luaK_exp2anyreg(fs, e);  /* yap8c: not folded, and stores a zero, as PICO-8 */
+      codearith(fs, OP_BNOT, e, &e2, line);
       break;
     }
     case OPR_PEEK: case OPR_PEEK2: case OPR_PEEK4: {

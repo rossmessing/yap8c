@@ -46,8 +46,20 @@ int main(int argc, char **argv)
     seed_random(c, play.seed);
     size_t next = 0, check = 0, wrong = 0;
     uint8_t down[2] = {0, 0};
+    // KEYS=file: for each press, how many new pictures came since the one before, which picture is up, for how many
+    // milliseconds it has been, and the buttons. So sdl_watch.c can press at the same moment, however slow a
+    // frame was. PICO-8 reads the buttons shortly before or after it shows the last frame, so what counts is the one before that,
+    // and a moment that is clear of both.
+    std::FILE *keys = std::getenv("KEYS") ? std::fopen(std::getenv("KEYS"), "w") : nullptr;
+    uint32_t updates = 0, fresh = 0, hash = 0;
     if (!free) m->seen = [&](uint8_t *buttons) {
+        const size_t was = next;
+        ++updates;
         while (next < play.presses.size() && play.presses[next].time <= c.time60) std::memcpy(down, play.presses[next++].down, 2);
+        if (next != was && keys) {
+            std::fprintf(keys, "%u %08x %u %u\n", unsigned(fresh), unsigned(hash), unsigned(c.fps == 60 ? (updates - 1) * 1000 / 60 + 3 : (updates - 1) * 1000 / 30 + 13), down[0] & 63);
+            fresh = 0;
+        }
         std::memset(buttons, 0, 8);
         std::memcpy(buttons, down, 2);
         if (check < play.checks.size() && play.checks[check].time <= c.time60) {
@@ -69,7 +81,9 @@ int main(int argc, char **argv)
         uint8_t now[128 * 128];
         m->video(px, 128);
         for (int i = 0; i < 128 * 128; ++i) now[i] = nearest(px[i] >> 11 << 3, (px[i] >> 5 & 63) << 2, (px[i] & 31) << 3);
-        if (shown && !std::memcmp(now, last, sizeof now)) continue;
+        const bool same = shown && !std::memcmp(now, last, sizeof now);
+        if (!same) { updates = 0; ++fresh; hash = 2166136261u; for (uint8_t p : now) hash = (hash ^ p) * 16777619u; }
+        if (same) continue;
         std::memcpy(last, now, sizeof now);
         uint32_t h = 2166136261u, d = h;
         for (int i = 0; i < 128 * 128; ++i) { h = (h ^ now[i]) * 16777619u; if (i & 6 || i >> 7 & 3) d = (d ^ now[i]) * 16777619u; }
@@ -78,6 +92,7 @@ int main(int argc, char **argv)
         ++shown;
     }
     if (pics) std::fclose(pics);
+    if (keys) std::fclose(keys);
     if (!m->error.empty()) std::printf("error: %s\n", m->error.c_str());
     if (!show) std::printf("%s: %zu of %zu checks the same, %.1f of %.1f seconds\n", play.cart.c_str(), check - wrong, play.checks.size(), c.time60 / 60., play.end / 60.);
     return wrong || c.time60 < play.end;

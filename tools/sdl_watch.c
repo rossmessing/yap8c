@@ -42,7 +42,7 @@ uint32_t SDL_GetTicks(void) { now_ms += 0.0005; return (uint32_t)now_ms; }
 uint64_t SDL_GetPerformanceCounter(void) { now_ms += 0.0005; return (uint64_t)(now_ms * 1e6); }
 uint64_t SDL_GetPerformanceFrequency(void) { return 1000000000u; }
 void SDL_Delay(uint32_t ms) { pass(ms ? ms : 0.1); }
-static int turn;
+static int playing, fresh, pressed; static unsigned up; static double up_since; /* new pictures, the one that is up, and since when */
 static void *small; /* where the window is not much larger, the picture comes as it is */
 void *SDL_CreateTexture(void *r, uint32_t format, int access, int w, int h)
 {
@@ -57,7 +57,6 @@ int SDL_UpdateTexture(void *t, const void *q, const void *px, int pitch)
     int x, y;
     const int by = pitch == 1536 ? 3 : 1;
     (void)q;
-    if (turn >= 0 && (by == 3 ? pitch == 1536 : pitch == 512 && t == small)) ++turn;
     if (by == 1 && (pitch != 512 || t != small)) return 0; /* not the picture */
     if (!out) out = fopen(getenv("WATCH_OUT") ? getenv("WATCH_OUT") : "watch.raw", "wb");
     for (y = 0; y < 128; ++y)
@@ -68,6 +67,8 @@ int SDL_UpdateTexture(void *t, const void *q, const void *px, int pitch)
     if (!any || memcmp(pic, last, sizeof pic)) { /* WATCH_HASH=1: a line "hash milliseconds" for each, and whole pictures only from WATCH_FROM for WATCH_COUNT */
         static int from = -1, count, hash; const int n = any++;
         memcpy(last, pic, sizeof pic);
+        up = 2166136261u; for (x = 0; x < 16384; ++x) up = (up ^ pic[x]) * 16777619u;
+        up_since = now_ms; if (playing) ++fresh;
         if (from < 0) { hash = getenv("WATCH_HASH") != 0; from = getenv("WATCH_FROM") ? atoi(getenv("WATCH_FROM")) : 0; count = getenv("WATCH_COUNT") ? atoi(getenv("WATCH_COUNT")) : hash ? 0 : 1 << 30; }
         if (hash) { uint32_t h = 2166136261u, d = h; for (x = 0; x < 16384; ++x) { h = (h ^ pic[x]) * 16777619u; if (x & 6 || x >> 7 & 3) d = (d ^ pic[x]) * 16777619u; } fprintf(stderr, "pic %08x %d %08x\n", h, (int)now_ms, d); /* the last one without the dots: see replay.py */ }
         if (n >= from && n - from < count) fwrite(pic, 1, sizeof pic, out);
@@ -77,8 +78,8 @@ int SDL_UpdateTexture(void *t, const void *q, const void *px, int pitch)
     return 0;
 }
 /* a cart that has nothing more to say can end the recording: extcmd("set_title","stop watching") */
-static int turn = -1; /* pictures since the cart printed "start playing", which costs it only two tokens */
-static void hear(const char *s) { if (turn < 0 && s && strstr(s, "start playing")) turn = 0; }
+/* once the cart printed "start playing", which costs it only two tokens */
+static void hear(const char *s) { if (!playing && s && strstr(s, "start playing")) playing = 1; }
 int puts(const char *s) { hear(s); return fputs(s, stdout) < 0 || putchar('\n') < 0 ? -1 : 1; }
 int printf(const char *f, ...) { va_list a; char b[4096]; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); hear(b); return fputs(b, stdout) < 0 ? -1 : (int)strlen(b); }
 void SDL_SetWindowTitle(void *w, const char *title) { (void)w; if (title && !strcmp(title, "stop watching")) { if (out) fclose(out); fprintf(stderr, "watch: stopped by the cart\n"); fflush(NULL); _exit(0); } }
@@ -104,19 +105,25 @@ static void read_plan(void)
         ++plans; s += n; if (*s == ',') ++s;
     }
 }
-/* WATCH_PLAY: a file of lines "N BUTTONS", the buttons that are down from the cart's Nth update on, in PICO-8's order */
+/* WATCH_PLAY: a file of lines "NEW HASH SINCE BUTTONS" from yap8c_replay: that many new pictures after the line before,
+** with that one up for so many milliseconds, those buttons are down, in PICO-8's order. */
 static int play_key(void *e)
 {
     static const int code[6] = {80, 79, 82, 81, 29, 27}, sym[6] = {80 | 1 << 30, 79 | 1 << 30, 82 | 1 << 30, 81 | 1 << 30, 'z', 'x'};
-    static struct { int at, down; } *step; static int steps = -1, next, want, have;
+    static struct { int fresh; unsigned hash; int since, down; } *step; static int steps = -1, next, want, have;
+    static double late; /* WATCH_LATE: milliseconds to add */
     int b;
     if (steps < 0) {
+        late = getenv("WATCH_LATE") ? atof(getenv("WATCH_LATE")) : 0;
         FILE *f = getenv("WATCH_PLAY") ? fopen(getenv("WATCH_PLAY"), "r") : 0;
         steps = 0;
-        if (f) { step = malloc(sizeof *step * 200000); while (steps < 200000 && fscanf(f, "%d %d", &step[steps].at, &step[steps].down) == 2) ++steps; fclose(f); }
+        if (f) { step = malloc(sizeof *step * 200000); while (steps < 200000 && fscanf(f, "%d %x %d %d", &step[steps].fresh, &step[steps].hash, &step[steps].since, &step[steps].down) == 4) ++steps; fclose(f); }
     }
-    if (turn < 0) return 0;
-    while (next < steps && step[next].at <= turn + 1) want = step[next++].down;
+    if (!playing) return 0;
+    /* a picture that never comes must not stop it all */
+    if (next < steps && fresh + 2 >= step[next].fresh && (up == step[next].hash || fresh > step[next].fresh + 20) && now_ms - up_since > step[next].since + late) {
+        want = step[next++].down; fresh = 0; ++pressed;
+    }
     for (b = 0; b < 6; ++b)
         if ((want ^ have) >> b & 1) {
             const int down = want >> b & 1;

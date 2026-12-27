@@ -167,17 +167,17 @@ int Draw::line(int ax, int ay, int bx, int by, const Ink &k)
     const int64_t rise = flat ? by - ay : bx - ax, base = flat ? ay : ax;
     const Slope b_at(from, to, base, rise, flat);
     int first = std::min(std::max(from, lo), hi), last = std::min(std::max(to, lo), hi);
-    if ((from < lo && to < lo) || (from > hi && to > hi) || lo > hi) return 2;
+    if ((ax < x0 && bx < x0) || (ay < y0 && by < y0) || (ax >= x1 && bx >= x1) || (ay >= y1 && by >= y1) || lo > hi) return 2;
     const int64_t edge = int64_t(flat ? y0 : x0) * 65536;
     int n = 0;
     for (int a = first; ; a += step) {
         const int b = b_at(a);
         // A point exactly on the first edge of the clip area counts as outside.
         if (b_at.at(a) != edge) { if (flat) dot(a, b, k); else dot(b, a, k); }
-        ++n;
+        n += flat ? b >= y0 && b < y1 : b >= x0 && b < x1;
         if (a == last) break;
     }
-    return rise ? std::max(n, 2) : even(n / 8);
+    return rise ? n ? even(n) : 0 : even(n / 8);
 }
 
 int Draw::rect(int ax, int ay, int bx, int by, const Ink &k)
@@ -227,17 +227,26 @@ static void circle_rows(int r, int *half)
     }
 }
 
+// Is all that can be seen inside the square inside this circle?
+static bool surrounds(const Draw &d, int x, int y, int r)
+{
+    return std::max({x - d.x0, d.x1 - 1 - x, y - d.y0, d.y1 - 1 - y}) * 181 <= r * 128;
+}
+
 int Draw::circ(int x, int y, int r, const Ink &k)
 {
-    if (r < 0 || x + r < x0 || x - r >= x1 || y + r < y0 || y - r >= y1) return 2;
+    if (r < 0 || x + r < x0 || x - r >= x1 || y + r < y0 || y - r >= y1 || surrounds(*this, x, y, r)) return 2;
+    int cost = 0, last = 0;
     for (int dx = r, dy = 0, err = 0; dx >= dy; ) {
+        cost += 10;
+        if (dx - dy < 2) last = dx - dy;
         dot(x + dx, y + dy, k); dot(x - dx, y + dy, k); dot(x + dx, y - dy, k); dot(x - dx, y - dy, k);
         dot(x + dy, y + dx, k); dot(x - dy, y + dx, k); dot(x + dy, y - dx, k); dot(x - dy, y - dx, k);
         ++dy;
         if (err < r - 1) err += 1 + 2 * dy;
         else { --dx; err += 1 + 2 * (dy - dx); }
     }
-    return even(int(r * 7.0711f + .5f));
+    return even(cost - (last ? 4 : 10));
 }
 
 int Draw::circfill(int x, int y, int r, const Ink &k)
@@ -255,14 +264,15 @@ int Draw::circfill(int x, int y, int r, const Ink &k)
         return 2048;
     }
     if (r < 0 || x + r < x0 || x - r >= x1 || y + r < y0 || y - r >= y1) return 2;
-    int cost = 0, full = 0; // fitted to PICO-8's measured cost, within 2%
+    int pixels = 0, steps = 0;
     auto row = [&](int py, int h) {
         const int w = std::min(x + h, x1 - 1) - std::max(x - h, x0) + 1;
         if (py < y0 || py >= y1 || w <= 0) return;
         span(x - h, x + h, py, k);
-        if (w == 128) full += 17; else cost += (w + 7) / 8;
+        pixels += w;
     };
     for (int dx = r, dy = 0, err = 0; dx >= dy; ) {
+        steps += dx > dy ? 2 : 1;
         row(y + dy, dx);
         if (dy) row(y - dy, dx);
         const int was = dx, at = dy;
@@ -271,7 +281,7 @@ int Draw::circfill(int x, int y, int r, const Ink &k)
         else { --dx; err += 1 + 2 * (dy - dx); }
         if (dx != was && was != at) { row(y + was, at); row(y - was, at); } // widest at this height
     }
-    return even(cost + cost / 51 + 2 + full);
+    return even(pixels / 8 + (surrounds(*this, x, y, r) ? 0 : steps)); // or as cls()
 }
 
 // Ovals and rounded corners are quarter ellipses around whole pixels: radii a and b

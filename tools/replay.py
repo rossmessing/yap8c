@@ -31,9 +31,9 @@ def read(play):
         else: out[w] = rest
     return out
 
-def wrap(cart, play, to, small=False):
+def wrap(cart, play, to, large=False):
     """The cart with its random numbers and, if there is room, its buttons fixed. PICO-8 allows 8192 tokens in all.
-    In small ones sdl_watch.c presses keys instead, one update for each picture PICO-8 shows."""
+    In large ones sdl_watch.c presses keys instead, when PICO-8 shows the picture that yap8c showed at that moment."""
     text = subprocess.run([B + "/yap8c_run", "--text", cart], capture_output=True).stdout
     code = text.partition(b"__lua__\n")[2].partition(b"\n__gfx__")[0]
     # Times lie just before the moment they mean, so that rounding can't move them by an update.
@@ -41,24 +41,23 @@ def wrap(cart, play, to, small=False):
     ev = ",".join(f"{at(t)},{(a & 63) | (b & 63) << 8}" for t, a, b in play["press"])
     seed = int(play["seed"], 16); step = 1 if b"_update60" in code else 2
     shim = SHIM % (ev + ("," if ev else "") + "32767,0", at(int(play["end"])), 60 // step, seed >> 16, seed & 0xffff)
-    if small:
+    if large:
         shim = 'srand"0x%04x.%04x" printh"start playing" ' % (seed >> 16, seed & 0xffff)
-        open(to + ".keys", "w").write("".join(f"{(t - 2 + step - 1) // step} {a & 63}\n" for t, a, b in play["press"]))
     open(to, "wb").write(text.replace(b"__lua__\n", b"__lua__\n" + shim.encode(), 1))
 
-def theirs(name, play, small, env={}):
-    if small: env = dict(env, WATCH_PLAY=f"{O}/{name}.p8.keys")
+def theirs(name, play, large, env={}):
+    if large: env = dict(env, WATCH_PLAY=f"{O}/{name}.p8.keys")
     seconds = int(play["end"]) / 60
     for k, v in play["save"].items(): # as PICO-8 writes them
         os.makedirs(f"{O}/{name}.cdata", exist_ok=True)
         n = ["".join(v[i + j:i + j + 2] for j in (6, 4, 2, 0)) for i in range(0, 512, 8)]
         open(f"{O}/{name}.cdata/{k}.p8d.txt", "w").write("".join("".join(n[i:i + 8]) + "\n" for i in range(0, 64, 8)))
-    e = " ".join(f"{k}={v}" for k, v in dict(WATCH_HASH=1, WATCH_SECONDS=int(seconds * (1 if small else 4) + 5), WATCH_OUT=f"{O}/{name}.their.raw", **env).items())
+    e = " ".join(f"{k}={v}" for k, v in dict(WATCH_HASH=1, WATCH_SECONDS=int(seconds * (1 if large else 4) + 5), WATCH_OUT=f"{O}/{name}.their.raw", **env).items())
     subprocess.run(["colima", "ssh", "-p", "yap8c", "--", "sh", "-c", f"""w=$(mktemp -d); cd $w; mkdir -p h; [ -d {O}/{name}.cdata ] && cp -r {O}/{name}.cdata h/cdata
 cp {O}/{name}.p8 .; {e} LD_PRELOAD={B}/vm/sdl_watch.so SDL_VIDEODRIVER=dummy timeout {os.environ.get('LIMIT', 100)} {B}/ref/pico-8/pico8_64 -home h -windowed 0 -run {name}.p8 > {O}/{name}.their 2>&1; cd /; rm -r $w"""], stdin=subprocess.DEVNULL, capture_output=True)
 
-def ours(name, play, small, env={}):
-    open(f"{O}/{name}.our", "wb").write(subprocess.run([B + "/yap8c_replay", "--show" if small else "--free", f"{O}/{name}.p8", play], capture_output=True, env=dict(os.environ, PICS=f"{O}/{name}.our.raw", **{k: str(v) for k, v in dict({"COUNT": 0}, **env).items()})).stdout)
+def ours(name, play, large, env={}):
+    open(f"{O}/{name}.our", "wb").write(subprocess.run([B + "/yap8c_replay", "--show" if large else "--free", f"{O}/{name}.p8", play], capture_output=True, env=dict(os.environ, PICS=f"{O}/{name}.our.raw", **{k: str(v) for k, v in dict({"COUNT": 0}, **env).items()})).stdout)
 
 def pics(f): return [l.split()[1:] for l in open(f, errors="replace") if l.startswith("pic ")]
 
@@ -85,12 +84,25 @@ def go(play):
     print(f"== {p['cart']}: {int(p['end']) / 60:.0f} seconds, {len(p['press'])} presses", flush=True)
     if any(l.startswith("check") for l in open(play)):
         print("again in yap8c:", subprocess.run([B + "/yap8c_replay", cart, play], capture_output=True, text=True, errors="replace").stdout.strip().split("\n")[-1])
-    for small in (True,) if os.environ.get("KEYS") else (False, True):
-        wrap(cart, p, f"{O}/{name}.p8", small)
-        t0 = time.time(); theirs(name, p, small); t1 = time.time(); ours(name, play, small)
+    for large in (True,) if os.environ.get("ONLY_KEYS") else (False, True):
+        wrap(cart, p, f"{O}/{name}.p8", large)
+        t0 = time.time(); large and ours(name, play, large, {"KEYS": f"{O}/{name}.p8.keys"}); theirs(name, p, large); t1 = time.time(); large or ours(name, play, large)
         a, b = pics(f"{O}/{name}.our"), pics(f"{O}/{name}.their")
         if len(b) > 60 and {x[0] for x in b[60:]} & {x[0] for x in a}: break # else it was too large, and PICO-8 stayed on its prompt
-    if small: print("(with keys)")
+    late = 0
+    if large:
+        # The moment that PICO-8 reads the buttons varies a little between carts. If they agree with any, they agree.
+        best = None
+        for ms in (0, 8, 16, 24, -8, 33):
+            if ms: theirs(name, p, large, {"WATCH_LATE": ms})
+            b = pics(f"{O}/{name}.their"); d = compare(a, b); d = [x for x in d if x[0] >= 20 or x[2] > 5]
+            score = (d[0][0] if d else 1 << 30, -len(d))
+            if not best or score > best[0]: best = (score, ms)
+            if not d: break
+            if len(b) < 60 or not {x[0] for x in b[60:]} & {x[0] for x in a}: break
+        late = best[1]
+        if ms != late: theirs(name, p, large, {"WATCH_LATE": late}); b = pics(f"{O}/{name}.their")
+        print(f"(with keys, {late} ms late)")
     bad = []
     for who, f in (("PICO-8", ".their"), ("yap8c", ".our")):
         bad = [l.strip() for l in open(f"{O}/{name}{f}", errors="replace") if re.search("error|too large|too many", l)]
@@ -101,8 +113,8 @@ def go(play):
     print(f"{len(a)} pictures in yap8c, {len(b)} in PICO-8 ({t1 - t0:.0f} s): " + ("nothing to compare" if not a or not b else "all the same" if not d else f"{len(d)} places differ, first at picture {d[0][0]} of ours, {d[0][1]} of theirs"))
     for x in d[:6]: print("   ours %d-%d, theirs %d-%d" % (x[0], x[0] + x[2] - 1, x[1], x[1] + x[3] - 1))
     if d: # the first place, whole
-        w = d[0]
-        theirs(name, p, small, {"WATCH_FROM": max(w[1] - 1, 0), "WATCH_COUNT": 6}); ours(name, play, small, {"FROM": max(w[0] - 1, 0), "COUNT": 6})
+        w = [int(x) for x in os.environ["AT"].split(",")] if "AT" in os.environ else d[0]
+        theirs(name, p, large, {"WATCH_LATE": late, "WATCH_FROM": max(w[1] - 1, 0), "WATCH_COUNT": 6}); ours(name, play, large, {"FROM": max(w[0] - 1, 0), "COUNT": 6})
         x, y = (open(f"{O}/{name}{f}.raw", "rb").read() for f in (".their", ".our"))
         ps = []
         for i in range(min(len(x), len(y)) // 16384):

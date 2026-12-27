@@ -33,14 +33,14 @@ struct Printer : TextState {
     int width(uint8_t c) const
     {
         const uint8_t *f = d.ram + 0x5600;
-        int w = c < 128 ? cw ? cw : st.custom ? f[0] : 4 : cw2 ? cw2 : cw ? cw + 4 : st.custom ? f[1] : 8;
+        int w = c < 128 ? cw ? cw & 255 : st.custom ? f[0] : 4 : cw2 ? cw2 : cw ? (cw & 255) + 4 : st.custom ? f[1] : 8;
         if (st.custom && f[5] & 1 && c >= 16) w += ((f[c / 2] >> (c & 1) * 4 & 7) ^ 4) - 4;
         return w;
     }
     // "\^p" is wide, tall and dotted, whatever "\^w" and "\^t" say.
     bool wide() const { return st.wide || st.dots; }
     bool tall() const { return st.tall || st.dots; }
-    int height() const { return ch ? ch : st.custom ? d.ram[0x5602] : 6; }
+    int height() const { return ch ? ch & 255 : st.custom ? d.ram[0x5602] : 6; }
 
     void scroll(int by)
     {
@@ -88,9 +88,13 @@ struct Printer : TextState {
         if (!hollow) each([&](int px, int py, bool letter) { if (letter) plot(bx + px, by + py, fg); });
         // One pixel thick at any size, so there are gaps under wide text, as in PICO-8.
         if (st.under) for (int i = 0; i <= w; ++i) patterned(bx - (pad ? sx : 0) + i, by + std::min(h, 8) * sy, fg);
-        // Letters that only touch the clip area from outside cost as much as visible ones.
-        const bool seen = bx < d.x1 + sx && bx + w * sx >= d.x0 && by < d.y1 + sy && by + h * sy >= d.y0;
-        cost += seen ? (w <= 4 ? 36 : 8 + 7 * w) * sx * sy : 4;
+        // PICO-8 charges for the area that it might draw, also if that only touches the clip area from outside.
+        auto area = [&](int more) {
+            const int l = bx - pad * sx - more, t = by - pad * sy - more, r = bx + w * sx + more, b = by + h * sy + more;
+            if (l >= d.x1 || r < d.x0 || t >= d.y1 || b < d.y0) return 0;
+            return ((std::min(w, 8) + pad) * sx + 2 * more) * ((std::min(h, 8) + pad) * sy + 2 * more);
+        };
+        cost += std::max(((hollow ? 0 : area(0)) + (outline ? area(1) : 0)) & ~1, 2);
         letter_x = x; letter_y = y;
         last = w * sx;
         x += last;
@@ -199,8 +203,8 @@ struct Printer : TextState {
         case 'j': x = value(next()) * 4; y = value(next()) * 4; break;
         case 'r': wrap = value(next()) * 4; break;
         case 's': tab = value(next()) * 4; break;
-        case 'x': cw = value(next()); break;
-        case 'y': ch = value(next()); break;
+        case 'x': cw = value(next()) | 256; break; // so that 0 is a width too
+        case 'y': ch = value(next()) | 256; break;
         case 'o': {
             if (!on) { outline = 0; hollow = false; break; }
             if (left() < 2) break;
@@ -223,6 +227,7 @@ struct Printer : TextState {
             const bool was = ending;
             int to = hex(4), n = c == '@' ? hex(4) : left();
             const int start = to;
+            cost += 2 * std::clamp(n, 0, left()) - (c == '!' ? 4 : 0);
             auto wrote_to = [&](int a) { return a >= start && a < to; };
             for (; n > 0 && p < end; --n, ++to) { d.ram[yap8c_where(d.ram, unsigned(to))] = *p++; wrote(d.ram, to & 0xffff, 1); }
             ending = was && c == '@';
@@ -240,20 +245,22 @@ struct Printer : TextState {
     void repeat()
     {
         int n = value(next());
+        cost += 4;
         const uint8_t *from = p;
         if (p < end && *p == 1) return;
-        if (!n) { next(); return; }
+        if (!n) { next(); cost += 2; return; }
         if (p == end) { while (--n && ending) newline(); return; }
+        if (*from < 16) cost -= 2 * (n - 1); // a repeated code is read once
         while (n--) { p = from; step(); }
     }
 
     void step()
     {
+        const uint8_t *const start = p;
         const uint8_t c = *p++;
-        if (c < 16) cost += 2;
         switch (c) {
-        case 0: ending = false; p = end; break;
-        case 1: repeat(); break;
+        case 0: ending = false; p = end; cost -= 2; return;
+        case 1: repeat(); return; // counts its own bytes
         case 2: st.solid = true; bg = value(next()); break;
         case 3: x += value(next()) - 16; break;
         case 4: y += value(next()) - 16; break;
@@ -285,6 +292,7 @@ struct Printer : TextState {
         case 15: st.custom = false; cw = ch = 0; break;
         default: character(c); wait += slow;
         }
+        cost += 2 * int(p - start);
     }
 
     void run() { while (p < end && !wait) { step(); far = std::max(far, x); top = std::max(top, y); } }

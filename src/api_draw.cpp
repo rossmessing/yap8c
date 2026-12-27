@@ -117,7 +117,7 @@ static int g_spr(lua_State *L)
     const int sx = (n & 15) * 8, sy = (n >> 4) * 8;
     w = std::min(w, 128 - sx); // trimmed to the sheet before any flip
     h = std::min(h, 128 - sy);
-    if (w <= 0 || h <= 0 || sy < 0) { charge(L, 2); return 0; }
+    if (w <= 0 || h <= 0 || sy < 0) return 0;
     charge(L, d.sspr(sx, sy, w, h, d.across(integer(L, 2)), d.down(integer(L, 3)), w, h,
                      lua_toboolean(L, 6), lua_toboolean(L, 7)));
     return 0;
@@ -318,6 +318,7 @@ static int g_palt(lua_State *L)
         v = uint8_t((v & 15) | (lua_toboolean(L, 2) ? 0x10 : 0));
         return 1;
     }
+    if (passed(L, 1)) charge(L, 4);
     const int want = passed(L, 1) ? integer(L, 1) : 0x8000;
     int was = 0;
     for (int i = 0; i < 16; ++i) {
@@ -613,9 +614,8 @@ static int s_music(lua_State *L) // (pattern, fade in ms, channels to keep)
 static int s_serial(lua_State *L) // only 0x808, audio, has something at the other end
 {
     const int from = integer(L, 2) & 0xffff, n = std::max(integer(L, 3), 0);
-    charge(L, 4);
-    if (integer(L, 1) != 0x808) { lua_pushinteger(L, 0); return 1; }
-    charge(L, n / 4);
+    if (integer(L, 1) != 0x808) { charge(L, 4); lua_pushinteger(L, 0); return 1; }
+    charge(L, std::max(n / 4 & ~1, 2));
     lua_pushinteger(L, core().sound.write(ram(), from, n));
     return 1;
 }
@@ -640,7 +640,8 @@ static int s_stat(lua_State *L)
     // Kilobytes, of which PICO-8 allows 2048. Values here are twice the size of PICO-8's.
     case 0: lua_gc(L, LUA_GCCOLLECT, 0); [[fallthrough]];
     case 99: push_bits(L, int32_t(uint32_t(gettotalbytes(G(L))) << 5)); break;
-    case 1: push_bits(L, int32_t((uint64_t(G(L)->cpu) << 16) / budget)); break;
+    // A frame starts at 2: then every load measured agrees to the last digit.
+    case 1: push_bits(L, int32_t((uint64_t(G(L)->cpu + 2) << 16) / budget)); break;
     case 5: lua_pushinteger(L, 43); break;
     case 6: lua_pushstring(L, c.param); break;
     case 7: lua_pushinteger(L, int(c.fps / c.steps)); break;
