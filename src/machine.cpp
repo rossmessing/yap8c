@@ -357,8 +357,9 @@ void Machine::sample(bool clock)
     Core &c = *m_core;
     if (clock) c.time60 += c.fps == 60 ? 1 : 2;
     if (c.pending[0] & 64) c.menu_due = 1;
+    std::memcpy(c.buttons, c.pending, 8);
+    if (seen) seen(c.buttons);
     for (int p = 0; p < 8; ++p) {
-        c.buttons[p] = c.pending[p];
         c.pending[p] = c.input[p] & ~c.stale[p] & 0xbf;
         c.ram[0x5f4c + p] = c.buttons[p];
         for (int b = 0; b < 8; ++b) c.held[p][b] = c.buttons[p] >> b & 1 ? c.held[p][b] + 1 : 0;

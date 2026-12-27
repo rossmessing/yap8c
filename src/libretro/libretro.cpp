@@ -3,6 +3,7 @@
 #include "libretro.h"
 #include "files.h"
 #include "machine.h"
+#include "play.h"
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
@@ -186,6 +187,66 @@ static void set_up_saves(const std::string &folder, const std::string &file)
     s_machine->keep_saved = keep_saved;
 }
 
+// ---- recordings, for finding bugs: only when someone has made a folder "recordings" among the saves ----
+
+static Play s_play;
+static Play::Saves s_known;       // the saved numbers as they are now
+static std::string s_play_path;   // empty: no such folder, or nothing written yet
+static uint32_t s_play_written;
+static bool s_recording;
+
+static void write_play()
+{
+    if (!s_recording || s_copy || s_guest || !s_play.whole || s_play.end < 300 || s_play.end == s_play_written) return;
+    const bool first = s_play_path.empty();
+    if (first) {
+        char when[32];
+        const std::time_t now = std::time(nullptr);
+        std::strftime(when, sizeof when, "-%Y%m%d-%H%M%S.txt", std::localtime(&now));
+        s_play_path = s_saves + "recordings/" + s_play.cart.substr(0, s_play.cart.find(".p8")) + when;
+    }
+    s_recording = write_file(s_play_path, s_play.text());
+    s_play_written = s_play.end;
+    if (first && s_recording) show("Recording this play");
+}
+
+// Every start of a cart is a play of its own, and has its own random numbers.
+static void follow_play()
+{
+    if (s_play.seed == s_machine->seed) return;
+    write_play();
+    s_play = Play();
+    s_play.seed = s_machine->seed;
+    s_play.cart = s_machine->core().name;
+    s_play.saves = s_known;
+    s_play_path.clear();
+    s_play_written = 0;
+}
+
+static void set_up_recording()
+{
+    s_play = Play();
+    s_known.clear();
+    s_play_path.clear();
+    s_recording = true; // until writing fails
+    s_machine->find_saved = [find = s_machine->find_saved](const std::string &name, uint8_t *bytes) {
+        const Machine::Found found = find(name, bytes);
+        follow_play();
+        if (found == Machine::Found::YES) s_play.saves[name] = s_known[name] = std::string(reinterpret_cast<char *>(bytes), Machine::SAVED);
+        return found;
+    };
+    s_machine->keep_saved = [](const std::string &name, const uint8_t *bytes) {
+        s_known[name] = std::string(reinterpret_cast<const char *>(bytes), Machine::SAVED);
+        return keep_saved(name, bytes);
+    };
+    s_machine->seen = [](uint8_t *buttons) {
+        if (!s_recording) return;
+        follow_play();
+        s_play.see(s_machine->core(), buttons);
+        if (s_play.end >= s_play_written + 600) write_play();
+    };
+}
+
 static bool s_swap; // O on RetroPad B and X on A
 
 // The names RetroArch shows for the buttons.
@@ -288,7 +349,7 @@ void retro_init()
 
 void retro_deinit()
 {
-    if (s_machine) s_machine->store_now();
+    if (s_machine) { s_machine->store_now(); write_play(); }
     s_machine.reset();
     s_cart.reset();
 }
@@ -337,6 +398,7 @@ bool retro_load_game(const retro_game_info *game)
     s_machine->read = read;
     s_machine->seed = uint32_t(std::time(nullptr));
     set_up_saves(folder, path.substr(folder.size()));
+    set_up_recording();
     s_state_size = 0;
     if (!s_machine->load(*s_cart)) say(RETRO_LOG_ERROR, s_machine->error.c_str()); // the screen explains it
     read_options();
@@ -345,7 +407,7 @@ bool retro_load_game(const retro_game_info *game)
 
 void retro_unload_game()
 {
-    if (s_machine) s_machine->store_now();
+    if (s_machine) { s_machine->store_now(); write_play(); }
     s_machine.reset();
     s_cart.reset();
 }

@@ -63,6 +63,10 @@ write the carts, `tools/cube_sound.sh` records them in your own PICO-8 on a hand
 of PICO-8, and cuts each difference down to a line or two. `tools/vm_setup.sh` makes the small Linux machine it
 runs PICO-8 in (on a Mac with an ARM processor).
 
+To compare whole plays, make a folder `recordings` in `saves/yap8c`. While it is there, the core writes down every play:
+the buttons, the random seed and the saved numbers. `tools/replay.py FILE` plays a recording again in yap8c and in your
+own copy of PICO-8, and compares every picture. `tools/replay.py --made-up CART` does the same with invented presses.
+
 To check CPU costs, run the carts from `tools/calibrate.py write SET` in your own copy of
 PICO-8 and compare the output. PICO-8 is only run and observed, never disassembled.
 Its files must not be committed.

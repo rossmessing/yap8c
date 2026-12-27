@@ -99,6 +99,8 @@ public:
     enum class Found { NO, YES, FAILED }; // FAILED: there is something, which must not be replaced
     std::function<Found(const std::string &name, uint8_t *bytes)> find_saved;
     std::function<bool(const std::string &name, const uint8_t *bytes)> keep_saved;
+    // Called whenever the cart is about to be given new buttons, which it may change: play.h
+    std::function<void(uint8_t *buttons)> seen;
     void store_now();     // before closing
     void forget_saves();  // the numbers are someone else's: drop them
 

@@ -6,6 +6,7 @@
 ** WATCH_KEYS: keys to press, as START-END:KEY in seconds, such as "3-3.5:p,5-5.1:x". */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,26 +42,46 @@ uint32_t SDL_GetTicks(void) { now_ms += 0.0005; return (uint32_t)now_ms; }
 uint64_t SDL_GetPerformanceCounter(void) { now_ms += 0.0005; return (uint64_t)(now_ms * 1e6); }
 uint64_t SDL_GetPerformanceFrequency(void) { return 1000000000u; }
 void SDL_Delay(uint32_t ms) { pass(ms ? ms : 0.1); }
+static int turn;
+static void *small; /* where the window is not much larger, the picture comes as it is */
+void *SDL_CreateTexture(void *r, uint32_t format, int access, int w, int h)
+{
+    void *t = ((void *(*)(void *, uint32_t, int, int, int))dlsym(RTLD_NEXT, "SDL_CreateTexture"))(r, format, access, w, h);
+    if (w == 128 && h == 128) small = t;
+    return t;
+}
 int SDL_UpdateTexture(void *t, const void *q, const void *px, int pitch)
 {
     static uint8_t last[128 * 128]; static int any;
     uint8_t pic[128 * 128];
     int x, y;
-    (void)t; (void)q;
-    if (pitch != 1536) return 0; /* not the 384x384 picture */
+    const int by = pitch == 1536 ? 3 : 1;
+    (void)q;
+    if (turn >= 0 && (by == 3 ? pitch == 1536 : pitch == 512 && t == small)) ++turn;
+    if (by == 1 && (pitch != 512 || t != small)) return 0; /* not the picture */
     if (!out) out = fopen(getenv("WATCH_OUT") ? getenv("WATCH_OUT") : "watch.raw", "wb");
     for (y = 0; y < 128; ++y)
         for (x = 0; x < 128; ++x) {
-            uint32_t v = *(const uint32_t *)((const uint8_t *)px + (y * 3 + 1) * pitch + (x * 3 + 1) * 4);
+            uint32_t v = *(const uint32_t *)((const uint8_t *)px + (y * by + by / 2) * pitch + (x * by + by / 2) * 4);
             pic[y * 128 + x] = nearest(v >> 16 & 255, v >> 8 & 255, v & 255);
         }
-    if (!any || memcmp(pic, last, sizeof pic)) { memcpy(last, pic, sizeof pic); any = 1; fwrite(pic, 1, sizeof pic, out); }
+    if (!any || memcmp(pic, last, sizeof pic)) { /* WATCH_HASH=1: a line "hash milliseconds" for each, and whole pictures only from WATCH_FROM for WATCH_COUNT */
+        static int from = -1, count, hash; const int n = any++;
+        memcpy(last, pic, sizeof pic);
+        if (from < 0) { hash = getenv("WATCH_HASH") != 0; from = getenv("WATCH_FROM") ? atoi(getenv("WATCH_FROM")) : 0; count = getenv("WATCH_COUNT") ? atoi(getenv("WATCH_COUNT")) : hash ? 0 : 1 << 30; }
+        if (hash) { uint32_t h = 2166136261u, d = h; for (x = 0; x < 16384; ++x) { h = (h ^ pic[x]) * 16777619u; if (x & 6 || x >> 7 & 3) d = (d ^ pic[x]) * 16777619u; } fprintf(stderr, "pic %08x %d %08x\n", h, (int)now_ms, d); /* the last one without the dots: see replay.py */ }
+        if (n >= from && n - from < count) fwrite(pic, 1, sizeof pic, out);
+    }
     ++shown;
     if (now_ms >= 1000 + 1000 * (getenv("WATCH_SECONDS") ? atof(getenv("WATCH_SECONDS")) : 20)) { fclose(out); fprintf(stderr, "watch: done, %d updates\n", shown); fflush(NULL); _exit(0); }
     return 0;
 }
 /* a cart that has nothing more to say can end the recording: extcmd("set_title","stop watching") */
-void SDL_SetWindowTitle(void *w, const char *title) { (void)w; if (title && strstr(title, "stop watching")) { if (out) fclose(out); fprintf(stderr, "watch: stopped by the cart\n"); fflush(NULL); _exit(0); } }
+static int turn = -1; /* pictures since the cart printed "start playing", which costs it only two tokens */
+static void hear(const char *s) { if (turn < 0 && s && strstr(s, "start playing")) turn = 0; }
+int puts(const char *s) { hear(s); return fputs(s, stdout) < 0 || putchar('\n') < 0 ? -1 : 1; }
+int printf(const char *f, ...) { va_list a; char b[4096]; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); hear(b); return fputs(b, stdout) < 0 ? -1 : (int)strlen(b); }
+void SDL_SetWindowTitle(void *w, const char *title) { (void)w; if (title && !strcmp(title, "stop watching")) { if (out) fclose(out); fprintf(stderr, "watch: stopped by the cart\n"); fflush(NULL); _exit(0); } }
 void SDL_RenderPresent(void *r) { (void)r; }
 void SDL_GL_SwapWindow(void *w) { (void)w; }
 
@@ -83,6 +104,30 @@ static void read_plan(void)
         ++plans; s += n; if (*s == ',') ++s;
     }
 }
+/* WATCH_PLAY: a file of lines "N BUTTONS", the buttons that are down from the cart's Nth update on, in PICO-8's order */
+static int play_key(void *e)
+{
+    static const int code[6] = {80, 79, 82, 81, 29, 27}, sym[6] = {80 | 1 << 30, 79 | 1 << 30, 82 | 1 << 30, 81 | 1 << 30, 'z', 'x'};
+    static struct { int at, down; } *step; static int steps = -1, next, want, have;
+    int b;
+    if (steps < 0) {
+        FILE *f = getenv("WATCH_PLAY") ? fopen(getenv("WATCH_PLAY"), "r") : 0;
+        steps = 0;
+        if (f) { step = malloc(sizeof *step * 200000); while (steps < 200000 && fscanf(f, "%d %d", &step[steps].at, &step[steps].down) == 2) ++steps; fclose(f); }
+    }
+    if (turn < 0) return 0;
+    while (next < steps && step[next].at <= turn + 1) want = step[next++].down;
+    for (b = 0; b < 6; ++b)
+        if ((want ^ have) >> b & 1) {
+            const int down = want >> b & 1;
+            Key k; memset(&k, 0, sizeof k);
+            have ^= 1 << b; keys[code[b]] = (uint8_t)down;
+            k.type = down ? 0x300 : 0x301; k.timestamp = (uint32_t)now_ms; k.window = 1; k.state = (uint8_t)down; k.scancode = code[b]; k.sym = sym[b];
+            memset(e, 0, 56); memcpy(e, &k, sizeof k);
+            return 1;
+        }
+    return 0;
+}
 int SDL_PollEvent(void *e)
 {
     static int (*real)(void *);
@@ -95,6 +140,7 @@ int SDL_PollEvent(void *e)
         memset(e, 0, 56); memcpy(e, text, sizeof text); ((char *)e)[12] = typed; typed = 0;
         return 1;
     }
+    if (e && play_key(e)) return 1;
     for (i = 0; e && i < plans; ++i) {
         const int want = at >= plan[i].from && at < plan[i].to;
         if (want != plan[i].down) {

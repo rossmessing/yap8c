@@ -57,10 +57,12 @@ $(TARGET): $(OBJECTS)
 # Lua is compiled as C++, for its fixed point number class.
 $(OBJ_PREFIX)%.o: %.c
 	@mkdir -p $(@D)
-	$(CXX) $(ARCH_FLAGS) -x c++ -std=c++17 -w $(FLAGS) $(CXXFLAGS) -c $< -o $@
+	$(CXX) $(ARCH_FLAGS) -x c++ -std=c++17 -w $(FLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 $(OBJ_PREFIX)%.o: %.cpp
 	@mkdir -p $(@D)
-	$(CXX) $(ARCH_FLAGS) -std=c++17 $(FLAGS) $(CXXFLAGS) -c $< -o $@
+	$(CXX) $(ARCH_FLAGS) -std=c++17 $(FLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
+# a changed header rebuilds what uses it
+-include $(OBJECTS:.o=.d)
 clean:
-	rm -f $(OBJECTS) $(TARGET)
+	rm -f $(OBJECTS) $(OBJECTS:.o=.d) $(TARGET)
 .PHONY: all clean

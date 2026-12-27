@@ -47,6 +47,18 @@ int main(int argc, char **argv)
         std::puts("\n__gfx__"); for (int i = 0; i < 128; ++i) hex(cart.rom + i * 64, 64, true);
         std::puts("__gff__"); for (int i = 0; i < 2; ++i) hex(cart.rom + 0x3000 + i * 128, 128, false);
         std::puts("__map__"); for (int i = 0; i < 32; ++i) hex(cart.rom + 0x2000 + i * 128, 128, false);
+        std::puts("__sfx__");
+        for (int i = 0; i < 64; ++i) {
+            const uint8_t *s = cart.rom + 0x3200 + i * 68;
+            for (int k = 64; k < 68; ++k) std::printf("%02x", s[k]);
+            for (int k = 0; k < 32; ++k) { const int n = s[k * 2] | s[k * 2 + 1] << 8; std::printf("%02x%x%x%x", n & 63, (n >> 6 & 7) | n >> 15 << 3, n >> 9 & 7, n >> 12 & 7); }
+            std::puts("");
+        }
+        std::puts("__music__");
+        for (int i = 0; i < 64; ++i) {
+            const uint8_t *s = cart.rom + 0x3100 + i * 4;
+            std::printf("%02x %02x%02x%02x%02x\n", s[0] >> 7 | s[1] >> 7 << 1 | s[2] >> 7 << 2 | s[3] >> 7 << 3, s[0] & 127, s[1] & 127, s[2] & 127, s[3] & 127);
+        }
         return 0;
     }
     auto m = std::make_unique<Machine>();
