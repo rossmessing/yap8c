@@ -1,6 +1,7 @@
 // yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
 // yap8c_cores CORE CART TICKS [PICTURE.ppm]: runs a cart in any PICO-8 core for RetroArch, for comparing them. Prints what the
 // cart and the core print, and "pic HASH TICK HASH" for each new picture, as yap8c_replay does. MASH=1: presses buttons.
+// PLAY=file: presses those of a recording (src/play.h), counting ticks.
 // SAVES=folder: where the core may write. FRAMES=file: the picture after every tick, a byte for each dot.
 #include "../src/libretro/libretro.h"
 #include "palette32.h"
@@ -12,11 +13,14 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <utility>
+#include <vector>
 
 static retro_pixel_format format = RETRO_PIXEL_FORMAT_0RGB1555;
 static uint8_t last[128 * 128], now[128 * 128], rgb[128 * 128][3];
 static int tick, shown;
 static bool mash;
+static std::vector<std::pair<int, int>> presses; // tick, buttons
 
 static void log_line(retro_log_level, const char *f, ...) { va_list a; va_start(a, f); std::vprintf(f, a); va_end(a); }
 static bool env(unsigned cmd, void *data)
@@ -54,6 +58,13 @@ static size_t samples(const int16_t *, size_t n) { return n; }
 static void poll() {}
 static int16_t input(unsigned port, unsigned device, unsigned, unsigned id)
 {
+    if (!port && device == RETRO_DEVICE_JOYPAD && !presses.empty()) {
+        static const unsigned order[6] = {RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT, RETRO_DEVICE_ID_JOYPAD_UP, RETRO_DEVICE_ID_JOYPAD_DOWN, RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_A};
+        int down = 0;
+        for (const auto &p : presses) if (p.first <= tick) down = p.second;
+        for (int i = 0; i < 6; ++i) if (id == order[i]) return down >> i & 1;
+        return 0;
+    }
     if (!mash || port || device != RETRO_DEVICE_JOYPAD) return 0;
     if (id == RETRO_DEVICE_ID_JOYPAD_A || id == RETRO_DEVICE_ID_JOYPAD_B) return tick / 20 % 3 == 1 && (tick / 60 % 2 == 0) == (id == RETRO_DEVICE_ID_JOYPAD_A);
     static const unsigned way[5] = {RETRO_DEVICE_ID_JOYPAD_RIGHT, RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_UP, RETRO_DEVICE_ID_JOYPAD_DOWN, 99};
@@ -65,6 +76,10 @@ int main(int argc, char **argv)
     if (argc < 4) return 2;
     mash = std::getenv("MASH");
     std::FILE *frames = std::getenv("FRAMES") ? std::fopen(std::getenv("FRAMES"), "wb") : nullptr;
+    if (const char *name = std::getenv("PLAY")) {
+        std::ifstream play(name);
+        for (std::string line; std::getline(play, line);) { int t, a; if (std::sscanf(line.c_str(), "press %d %d", &t, &a) == 2) presses.push_back({t, a}); }
+    }
     void *so = dlopen(argv[1], RTLD_NOW);
     if (!so) { std::printf("%s\n", dlerror()); return 2; }
 #define F(name) const auto name = reinterpret_cast<decltype(&::name)>(dlsym(so, #name)); if (!name) { std::puts("no " #name); return 2; }
