@@ -69,6 +69,8 @@ elseif(NOT WIN32)
 endif()
 add_executable(yap8c_host tests/host.cpp)
 target_link_libraries(yap8c_host ${CMAKE_DL_LIBS})
+add_executable(yap8c_cores tools/cores.cpp) # runs any PICO-8 core, for comparing them
+target_link_libraries(yap8c_cores ${CMAKE_DL_LIBS})
 if(NOT WIN32)
 # A recorded play, with states loaded on the way, goes the same way again.
 add_test(NAME record COMMAND sh -c "rm -rf \"$5\"; mkdir -p \"$5/yap8c/recordings\" && SAVES=\"$5\" \"$1\" \"$2\" \"$4\" 2000 && \"$3\" \"$4\" \"$5\"/yap8c/recordings/play-*.txt"
