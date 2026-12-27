@@ -58,6 +58,39 @@ int main()
         hold(2, 0);
         expect("pressed after run()", hold(10, 32), "48");
     }
+    // How many updates each of the first pictures has, in a cart that comes first and in one started by run().
+    {
+        auto updates = [&](const std::string &work, const std::string &draw, int again = 0) { // 1: run() before the first frame, 2: in the first update
+            auto m = std::make_unique<Machine>();
+            Cart cart; cart.name = "slow.p8";
+            cart.code = "function burn(c) c+=stat(1) while stat(1)<c do end end s=\"\" u=0 d=0 if stat(6)==\"\" and " + std::string(again == 1 ? "true" : "false") + " then run(\"again\") end " + work +
+                        "\nfunction _update() u+=1 " + (again == 2 ? "if stat(6)==\"\" then run(\"again\") end" : "") + " end function _draw() d+=1 " + draw + " s..=u u=0 if d==5 then printh(s) end end";
+            m->load(cart);
+            for (int i = 0; i < 60; ++i) m->tick();
+            return m->output;
+        };
+        const std::string near = "if d==1 then burn(.99) end"; // less than a frame, but more than the limit for getting out of slow ones
+        expect("first cart", updates("", ""), "11111\n");
+        expect("nearly slow, first cart", updates("", near), "11111\n");
+        expect("after run() at the start", updates("", "", 1), "11111\n");
+        expect("nearly slow, after run() at the start", updates("", near, 1), "11111\n");
+        expect("after run() in _update", updates("", "", 2), "12111\n");
+        expect("nearly slow, after run() in _update", updates("", near, 2), "12211\n");
+        expect("nearly slow, after some work", updates("burn(1.9)", near), "12211\n");
+    }
+    // Before the first update, a frame begins where the last one really ended. And memory copied to itself costs nothing.
+    {
+        auto clock = [&](const std::string &code) {
+            auto m = std::make_unique<Machine>();
+            m->load(code + "\nfunction _update() if not p then p=true printh(t()) end end");
+            for (int i = 0; i < 100; ++i) m->tick();
+            return m->output;
+        };
+        expect("big steps", clock("while stat(1)<7.0881 do reload(0x8000,0,0x2000) end"), "0.2667\n");
+        expect("small steps", clock("while stat(1)<7.0881 do end"), "0.3\n");
+        expect("30 frames of work", clock("cls() local k,n,l=0,0,t() while n<30 do k+=1 rectfill(0,0,127,127,k%16) local a=t() if a!=l then l=a n+=1 end end p=true printh(k)"), "4079\n"); // each a little later than the last
+        expect("copied to itself", clock("for i=1,400 do memcpy(0x8000,0x8000,0x7000) end"), "0.0667\n");
+    }
     // A cart saved as a picture, which the game asks for without ".png"
     {
         auto m = std::make_unique<Machine>();

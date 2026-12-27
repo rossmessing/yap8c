@@ -5,8 +5,9 @@ replay.py --made-up CART [SECONDS [SEED]]: writes a recording of random but game
 
 The cart gets a few lines in front, for both players alike, that replace btn() and btnp() by the recorded buttons.
 They go by the cart's own clock, so a slow frame doesn't shift anything. Everything stays under build/replay.
-Not replayed: the mouse, the keyboard, carts that read buttons from memory, and carts started by another cart."""
-import bisect, os, random, re, subprocess, sys, time
+Carts that a cart asks for come along, from the folder it is in. Give the recordings of one session, "A+B+C", to play
+them as one. Not replayed: the mouse, the keyboard, and carts that read buttons from memory."""
+import bisect, os, random, re, shutil, subprocess, sys, time
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); B = R + "/build"; O = B + "/replay"
 CARTS = os.environ.get("CARTS", B + "/carts")
 SHIM = '''do local t,e,f,n,p,m,d=t,split"%s",flr,0,1,0,{} local function g() while t()>=e[p] do local o=m m=e[p+1] for i=0,13 do if m&~o&1<<i!=0 then d[i]=e[p] end end p+=2 end if t()>=%s then extcmd("set_title","stop watching") end end
@@ -22,12 +23,44 @@ def find(name):
         if name in fs: return os.path.join(d, name)
     sys.exit("no cart called " + name + " under " + CARTS)
 
+def join(plays):
+    """One recording out of those that a game of several carts leaves, one for each cart."""
+    at, lines, seeds = 0, [], []
+    for i, f in enumerate(plays):
+        p = read(f); seeds.append(p["cart"] + " " + p["seed"])
+        if i == 0: lines += [f"yap8c play 1\ncart {p['cart']}\nseed {p['seed']}\n"] + [f"save {k} {v}\n" for k, v in p["save"].items()]
+        lines += [f"press {at + t} {a} {b}\n" for t, a, b in p["press"]]; at += int(p["end"])
+    f = f"{O}/{os.path.basename(plays[0]).rsplit('.', 1)[0]}-and-{len(plays) - 1}.txt"
+    open(f, "w").write("".join(lines) + "".join(f"seed-of {s}\n" for s in seeds[1:]) + f"end {at}\n")
+    return f
+
+def beside(cart, play):
+    """The other files that this cart reads or starts, by name."""
+    f = f"{O}/{os.path.basename(cart)}.{os.getpid()}.read"
+    subprocess.run([B + "/yap8c_replay", "--show", cart, play], capture_output=True, env=dict(os.environ, READ=f))
+    names = {l.strip() for l in open(f)}; os.remove(f)
+    return {n for n in names if n != os.path.basename(cart)}
+
+def gather(cart, play, p, name):
+    """For a game of several carts: a folder with all that it uses, ready to be played. Other games: None."""
+    d = f"{O}/{name}.d"; shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
+    old, new, at = {os.path.basename(cart)}, beside(cart, play), cart
+    while new - old: # with its random numbers fixed it may ask for others
+        for n in ({os.path.basename(cart)} | new) if at == cart else new - old:
+            f = os.path.join(os.path.dirname(cart), n)
+            if not os.path.exists(f): continue
+            if n.endswith(".p8"): wrap(f, dict(p, seed=p["seed-of"].get(n, p["seed"])), f"{d}/{n}", True)
+            else: shutil.copy(f, d)
+        old |= new; at = f"{d}/{os.path.basename(cart)}"; new = beside(at, play)
+    if at == cart: os.rmdir(d); return None
+    return at
+
 def read(play):
-    out = {"press": [], "save": {}}
+    out = {"press": [], "save": {}, "seed-of": {}}
     for l in open(play):
         w, _, rest = l.rstrip("\n").partition(" ")
         if w == "press": out[w].append([int(x) for x in rest.split()])
-        elif w == "save": k, v = rest.split(); out[w][k] = v
+        elif w in ("save", "seed-of"): k, v = rest.split(); out[w][k] = v
         else: out[w] = rest
     return out
 
@@ -45,19 +78,20 @@ def wrap(cart, play, to, large=False):
         shim = 'srand"0x%04x.%04x" printh"start playing" ' % (seed >> 16, seed & 0xffff)
     open(to, "wb").write(text.replace(b"__lua__\n", b"__lua__\n" + shim.encode(), 1))
 
-def theirs(name, play, large, env={}):
+def theirs(name, play, large, env={}, cart=None):
     if large: env = dict(env, WATCH_PLAY=f"{O}/{name}.p8.keys")
+    if cart: env = dict(env, WATCH_MASK=1)
     seconds = int(play["end"]) / 60
     for k, v in play["save"].items(): # as PICO-8 writes them
         os.makedirs(f"{O}/{name}.cdata", exist_ok=True)
         n = ["".join(v[i + j:i + j + 2] for j in (6, 4, 2, 0)) for i in range(0, 512, 8)]
         open(f"{O}/{name}.cdata/{k}.p8d.txt", "w").write("".join("".join(n[i:i + 8]) + "\n" for i in range(0, 64, 8)))
-    e = " ".join(f"{k}={v}" for k, v in dict(WATCH_HASH=1, WATCH_SECONDS=int(seconds * (1 if large else 4) + 5), WATCH_OUT=f"{O}/{name}.their.raw", **env).items())
+    e = " ".join(f"{k}={v}" for k, v in dict(WATCH_HASH=1, WATCH_SECONDS=int(seconds * (1 if large else 4) + (25 if cart else 5)), WATCH_OUT=f"{O}/{name}.their.raw", **env).items())
     subprocess.run(["colima", "ssh", "-p", "yap8c", "--", "sh", "-c", f"""w=$(mktemp -d); cd $w; mkdir -p h; [ -d {O}/{name}.cdata ] && cp -r {O}/{name}.cdata h/cdata
-cp {O}/{name}.p8 .; {e} LD_PRELOAD={B}/vm/sdl_watch.so SDL_VIDEODRIVER=dummy timeout {os.environ.get('LIMIT', 100)} {B}/ref/pico-8/pico8_64 -home h -windowed 0 -run {name}.p8 > {O}/{name}.their 2>&1; cd /; rm -r $w"""], stdin=subprocess.DEVNULL, capture_output=True)
+cp {os.path.dirname(cart) + "/*" if cart else f"{O}/{name}.p8"} .; {e} LD_PRELOAD={B}/vm/sdl_watch.so SDL_VIDEODRIVER=dummy timeout {os.environ.get('LIMIT', 100)} {B}/ref/pico-8/pico8_64 -home h -root_path $w -windowed 0 -run {os.path.basename(cart) if cart else name + ".p8"} > {O}/{name}.their 2>&1; cd /; rm -r $w"""], stdin=subprocess.DEVNULL, capture_output=True)
 
-def ours(name, play, large, env={}):
-    open(f"{O}/{name}.our", "wb").write(subprocess.run([B + "/yap8c_replay", "--show" if large else "--free", f"{O}/{name}.p8", play], capture_output=True, env=dict(os.environ, PICS=f"{O}/{name}.our.raw", **{k: str(v) for k, v in dict({"COUNT": 0}, **env).items()})).stdout)
+def ours(name, play, large, env={}, cart=None):
+    open(f"{O}/{name}.our", "wb").write(subprocess.run([B + "/yap8c_replay", "--show" if large else "--free", cart or f"{O}/{name}.p8", play], capture_output=True, env=dict(os.environ, PICS=f"{O}/{name}.our.raw", **{k: str(v) for k, v in dict({"COUNT": 0}, **env).items()})).stdout)
 
 def pics(f): return [l.split()[1:] for l in open(f, errors="replace") if l.startswith("pic ")]
 
@@ -84,24 +118,27 @@ def go(play):
     print(f"== {p['cart']}: {int(p['end']) / 60:.0f} seconds, {len(p['press'])} presses", flush=True)
     if any(l.startswith("check") for l in open(play)):
         print("again in yap8c:", subprocess.run([B + "/yap8c_replay", cart, play], capture_output=True, text=True, errors="replace").stdout.strip().split("\n")[-1])
-    for large in (True,) if os.environ.get("ONLY_KEYS") else (False, True):
-        wrap(cart, p, f"{O}/{name}.p8", large)
-        t0 = time.time(); large and ours(name, play, large, {"KEYS": f"{O}/{name}.p8.keys"}); theirs(name, p, large); t1 = time.time(); large or ours(name, play, large)
+    several = gather(cart, play, p, name)
+    if several: os.environ["MASK"] = "1"; print("with", ", ".join(sorted(set(os.listdir(os.path.dirname(several))) - {p["cart"]})))
+    for large in (True,) if several or os.environ.get("ONLY_KEYS") else (False, True):
+        if not several: wrap(cart, p, f"{O}/{name}.p8", large)
+        t0 = time.time(); large and ours(name, play, large, {"KEYS": f"{O}/{name}.p8.keys"}, several); theirs(name, p, large, {}, several); t1 = time.time(); large or ours(name, play, large)
         a, b = pics(f"{O}/{name}.our"), pics(f"{O}/{name}.their")
         if len(b) > 60 and {x[0] for x in b[60:]} & {x[0] for x in a}: break # else it was too large, and PICO-8 stayed on its prompt
     late = 0
     if large:
         # The moment that PICO-8 reads the buttons varies a little between carts. If they agree with any, they agree.
         best = None
-        for ms in (0, 8, 16, 24, -8, 33):
-            if ms: theirs(name, p, large, {"WATCH_LATE": ms})
+        # After it loaded another cart, PICO-8 also drops a picture now and then, at other places in each run.
+        for ms in (0, 1, 2, 3, 4, 5, 6) if several else (0, 8, 16, 24, -8, 33):
+            if ms: theirs(name, p, large, {"WATCH_LATE": ms}, several)
             b = pics(f"{O}/{name}.their"); d = compare(a, b); d = [x for x in d if x[0] >= 20 or x[2] > 5]
             score = (d[0][0] if d else 1 << 30, -len(d))
             if not best or score > best[0]: best = (score, ms)
             if not d: break
             if len(b) < 60 or not {x[0] for x in b[60:]} & {x[0] for x in a}: break
         late = best[1]
-        if ms != late: theirs(name, p, large, {"WATCH_LATE": late}); b = pics(f"{O}/{name}.their")
+        if ms != late: theirs(name, p, large, {"WATCH_LATE": late}, several); b = pics(f"{O}/{name}.their")
         print(f"(with keys, {late} ms late)")
     bad = []
     for who, f in (("PICO-8", ".their"), ("yap8c", ".our")):
@@ -114,7 +151,7 @@ def go(play):
     for x in d[:6]: print("   ours %d-%d, theirs %d-%d" % (x[0], x[0] + x[2] - 1, x[1], x[1] + x[3] - 1))
     if d: # the first place, whole
         w = [int(x) for x in os.environ["AT"].split(",")] if "AT" in os.environ else d[0]
-        theirs(name, p, large, {"WATCH_LATE": late, "WATCH_FROM": max(w[1] - 1, 0), "WATCH_COUNT": 6}); ours(name, play, large, {"FROM": max(w[0] - 1, 0), "COUNT": 6})
+        theirs(name, p, large, {"WATCH_LATE": late, "WATCH_FROM": max(w[1] - 1, 0), "WATCH_COUNT": 6}, several); ours(name, play, large, {"FROM": max(w[0] - 1, 0), "COUNT": 6}, several)
         x, y = (open(f"{O}/{name}{f}.raw", "rb").read() for f in (".their", ".our"))
         ps = []
         for i in range(min(len(x), len(y)) // 16384):
@@ -137,6 +174,7 @@ os.makedirs(O, exist_ok=True)
 a = sys.argv[1:]
 if not a: sys.exit(__doc__)
 if a[0] == "--made-up": a = [made_up(*a[1:])]
+a = [join(x.split("+")) if "+" in x else x for x in a]
 if len(a) > 1: # several at a time, each with its own output
     from concurrent.futures import ThreadPoolExecutor
     def one(f): return subprocess.run([sys.executable, __file__, f], capture_output=True, text=True, errors="replace")

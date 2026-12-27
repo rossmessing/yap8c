@@ -52,7 +52,7 @@ struct Header {
 static uint32_t layout()
 {
     // The first number is a revision: raise it when saved tables or fields change their meaning.
-    const uint32_t sizes[] = {12, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
+    const uint32_t sizes[] = {13, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
                               sizeof(TValue), sizeof(Node), sizeof(Proto), sizeof(CallInfo), OP_EXTRAARG,
                               // sizes alone can stay the same when a field is added
                               offsetof(Core, ticks), offsetof(Core, looped), offsetof(Core, saving), offsetof(Core, held), offsetof(Core, mouse_x), offsetof(Core, name),
@@ -402,6 +402,8 @@ void Machine::change_cart()
     const uint32_t what = c.request;
     const std::string name = c.name, next = what == BACK ? c.crumb : c.next, param = c.param, crumb = c.crumb;
     c.request = NOTHING;
+    // Measured: a cart started from another's _update or _draw always has a slow second frame. One started before that doesn't.
+    const bool looping = c.looped || c.stepped;
     store_now(); // what it saved in its last moments
     if (what == STOP) { present(); c.finished = 1; return; }
     // The next cart finds all other memory as this one left it. Some games pass things on that way.
@@ -412,6 +414,7 @@ void Machine::change_cart()
         std::copy(shown.begin(), shown.end(), c.shown);
         std::copy(regs.begin(), regs.end(), c.shown_regs);
         c.holding = 1;
+        c.again = looping;
         std::copy(was.begin() + Cart::DATA, was.begin() + 0x5f00, c.ram + Cart::DATA);
         std::copy(was.begin() + 0x5f80, was.end(), c.ram + 0x5f80);
     };
@@ -481,8 +484,14 @@ void Machine::run()
         ++c.dropped;
         ++c.spent;
         g->cpulimit += slice;
-        // Outside _update and _draw the clock and the buttons move on with every full frame of work.
-        if (!c.stepped && c.spent & 1) sample();
+        // Outside _update and _draw the clock and the buttons move on with every full frame of work. The next
+        // one begins where this one really ended: a reload() can go well past its end. That is after the instruction
+        // that ran over, while the cart has stopped before it here: 4 cycles more, measured with all kinds of work.
+        if (!c.stepped && c.spent & 1) {
+            c.since = g->cpu + 4;
+            g->cpulimit = c.since + slice;
+            sample();
+        }
     }
     else {
         c.share = c.spent = (c.fps == 60 ? 1 : 2) * c.steps;
@@ -494,6 +503,7 @@ void Machine::run()
         g->cpulimit = spread ? slice : budget() * c.steps;
         // Measured: starting a cart costs a little, and so does coming back from the cart's own flip().
         g->cpu = !c.frames ? 314 : c.stepped || !c.looped ? 2 : 0;
+        c.since = 0;
     }
     g->preempting = 0;
     g->stuck = 0;

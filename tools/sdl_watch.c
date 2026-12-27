@@ -73,6 +73,7 @@ int SDL_UpdateTexture(void *t, const void *q, const void *px, int pitch)
             uint32_t v = *(const uint32_t *)((const uint8_t *)px + (y * by + by / 2) * pitch + (x * by + by / 2) * 4);
             pic[y * 128 + x] = nearest(v >> 16 & 255, v >> 8 & 255, v & 255);
         }
+    if (getenv("WATCH_MASK")) for (x = 0; x < 256; ++x) pic[x / 16 * 128 + x % 16] = 0; /* the disc that turns while carts change */
     if (!any || memcmp(pic, last, sizeof pic)) { /* WATCH_HASH=1: a line "hash milliseconds" for each, and whole pictures only from WATCH_FROM for WATCH_COUNT */
         static int from = -1, count, hash; const int n = any++;
         memcpy(last, pic, sizeof pic);
@@ -88,7 +89,7 @@ int SDL_UpdateTexture(void *t, const void *q, const void *px, int pitch)
 }
 /* a cart that has nothing more to say can end the recording: extcmd("set_title","stop watching") */
 /* once the cart printed "start playing", which costs it only two tokens */
-static void hear(const char *s) { if (!playing && s && strstr(s, "start playing")) playing = 1; }
+static void hear(const char *s) { if (s && strstr(s, "start playing")) playing = 1; }
 int puts(const char *s) { hear(s); return fputs(s, stdout) < 0 || putchar('\n') < 0 ? -1 : 1; }
 int printf(const char *f, ...) { va_list a; char b[4096]; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); hear(b); return fputs(b, stdout) < 0 ? -1 : (int)strlen(b); }
 void SDL_SetWindowTitle(void *w, const char *title) { (void)w; if (title && !strcmp(title, "stop watching")) { if (out) fclose(out); fprintf(stderr, "watch: stopped by the cart\n"); fflush(NULL); _exit(0); } }
@@ -115,7 +116,8 @@ static void read_plan(void)
     }
 }
 /* WATCH_PLAY: a file of lines "NEW HASH SINCE BUTTONS" from yap8c_replay: that many new pictures after the line before,
-** with that one up for so many milliseconds, those buttons are down, in PICO-8's order. */
+** with that one up for so many milliseconds, those buttons are down, in PICO-8's order. NEW is about right, or with a
+** minus exactly right. */
 static int play_key(void *e)
 {
     static const int code[6] = {80, 79, 82, 81, 29, 27}, sym[6] = {80 | 1 << 30, 79 | 1 << 30, 82 | 1 << 30, 81 | 1 << 30, 'z', 'x'};
@@ -130,8 +132,9 @@ static int play_key(void *e)
     }
     if (!playing) return 0;
     /* a picture that never comes must not stop it all */
-    if (next < steps && fresh + 2 >= step[next].fresh && (up == step[next].hash || fresh > step[next].fresh + 20) && now_ms - up_since > step[next].since + late) {
+    if (next < steps && fresh + 2 * (step[next].fresh > 0) >= abs(step[next].fresh) && (up == step[next].hash || fresh > abs(step[next].fresh) + 20) && now_ms - up_since > step[next].since + late) {
         want = step[next++].down; fresh = 0; ++pressed;
+        if (getenv("WATCH_PRESSES")) fprintf(stderr, "press %d at %d: %d\n", pressed, (int)now_ms, want);
     }
     for (b = 0; b < 6; ++b)
         if ((want ^ have) >> b & 1) {

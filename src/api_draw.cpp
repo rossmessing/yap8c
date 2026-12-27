@@ -684,8 +684,6 @@ int api_step(lua_State *L) // (is_update60): begins one update
     if (c.stepped++ == 0) c.fps = lua_toboolean(L, 1) ? 60 : 30;
     machine_of(L)->sample();
     const uint32_t start = G(L)->cpu;
-    // The first frame counts what _init and the code outside functions did, back to the last 1/30 s.
-    if (!c.looped && c.stepped == 1) c.since = start - start % machine_of(L)->thirtieth();
     // What PICO-8's loop costs beyond ours, here, in api_due and in api_flip. Every stat(1) measured agrees exactly.
     const bool fast = c.fps == 60, slow = c.steps > 1;
     if (c.stepped > 1) charge(L, fast ? -6 : -10);
@@ -705,14 +703,14 @@ int api_due(lua_State *L) // time to draw? Or with an argument: there is no _upd
 
 // Has the work since FROM taken more than a frame? While a game draws half as often, the limit is a
 // little lower (measured), so it takes some room to speed up again.
-static bool over(lua_State *L, uint32_t from)
+static bool over(lua_State *L, uint32_t from, bool slow)
 {
     const uint32_t budget = machine_of(L)->budget();
-    return G(L)->cpu - from > (core().steps > 1 ? budget - budget / 200 * 3 : budget);
+    return G(L)->cpu - from > (slow ? budget - budget / 200 * 3 : budget);
 }
 
 // At full speed the whole frame counts, otherwise its last update and the drawing.
-static bool heavy(lua_State *L) { return over(L, core().steps > 1 ? core().mark : 0); }
+static bool heavy(lua_State *L) { return over(L, core().steps > 1 ? core().mark : 0, core().steps > 1); }
 
 int api_flip(lua_State *L) // the loop's own flip
 {
@@ -720,11 +718,16 @@ int api_flip(lua_State *L) // the loop's own flip
     // PICO-8 draws half as often once an update and a draw don't fit in one frame.
     const int fast = c.fps == 60;
     charge(L, 130 + (c.steps > 1 ? 2 : fast)); // as in api_step
-    const bool last = over(L, c.steps > 1 ? c.mark : c.mark + 24 - fast);
+    const bool last = over(L, c.steps > 1 ? c.mark : c.mark + 24 - fast, c.steps > 1);
     // A slow frame counts twice: for the next frame, and for the one after it.
     bool next = last, after = heavy(L);
     if (c.flips) after = (next = c.heavy) && last;
-    else if (!c.looped) after = (next = G(L)->cpu - c.since > machine_of(L)->thirtieth()) && last;
+    else if (!c.looped) {
+        // The first frame counts what _init and the code outside functions did as well. If that makes it slow, or if the
+        // cart was started by another, its update and draw have to meet the lower limit already.
+        next = c.again || G(L)->cpu - c.since > machine_of(L)->thirtieth();
+        after = next && over(L, c.mark - (fast ? 92 : 76), true); // what a slow frame and a first one cost more: see api_step
+    }
     c.looped = 1;
     c.steps = next || c.again ? 2 : 1;
     c.again = after;
