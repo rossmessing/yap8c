@@ -30,12 +30,13 @@ struct TextStyle { bool pad = true, wide = false, tall = false, solid = false, i
 struct TextState {
     TextStyle st;
     int cw = 0, ch = 0, cw2 = 0, tab = 0, ox = 0, oy = 0;
-    int fg = 0, bg = 0, x = 0, y = 0, far = 0, homex = 0, homey = 0, wrap = 0, tallest = 0, last = 4, cost = 76;
+    int fg = 0, bg = 0, x = 0, y = 0, far = 0, homex = 0, homey = 0, wrap = -1, tallest = 0, last = 4, cost = 76;
     int letter_x = 0, letter_y = 0, home = 0; // where the last letter went; what to leave at 0x5f24
+    int back_x = 0, back_y = 0, back_last = 0; // where to go after an accent
     int outline = 0, outline_fg = 0, top = 0;
     int slow = 0, wait = 0;    // frames after each letter, and frames to wait now
     uint32_t at = 0;           // how far it got
-    bool hollow = false, placed = false, ending = true, waited = false;
+    bool hollow = false, placed = false, ending = true, waited = false, accent = false;
 };
 
 struct Ink { uint8_t on, off; uint16_t pattern; bool clear, invert; }; // off: colour of pattern bits that are 1

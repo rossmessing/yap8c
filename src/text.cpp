@@ -95,17 +95,23 @@ struct Printer : TextState {
             return ((std::min(w, 8) + pad) * sx + 2 * more) * ((std::min(h, 8) + pad) * sy + 2 * more);
         };
         cost += std::max(((hollow ? 0 : area(0)) + (outline ? area(1) : 0)) & ~1, 2);
-        letter_x = x; letter_y = y;
         last = w * sx;
         x += last;
         tallest = std::max(tallest, h * sy);
+        if (accent) { accent = false; x = letter_x = back_x; y = letter_y = back_y; last = back_last; }
+    }
+
+    void wrapped(int w) // before each letter. An accent goes by where the letter would have been without a new line or scrolling
+    {
+        letter_x = x; letter_y = y;
+        if (wrap >= 0 && !accent && x + w * (wide() ? 2 : 1) > wrap) newline();
     }
 
     void character(uint8_t c)
     {
         const uint8_t *f = d.ram + 0x5600;
         const int w = width(c), h = height();
-        if (wrap && x + w * (wide() ? 2 : 1) > wrap) newline();
+        wrapped(w);
         if (st.custom) {
             const int up = f[5] & 1 && f[c / 2] >> (c & 1) * 4 & 8 ? -1 : 0;
             const int sx = ox, sy = oy;
@@ -201,7 +207,7 @@ struct Printer : TextState {
         case 'g': x = homex; y = homey; break;
         case 'h': homex = x; homey = y; break;
         case 'j': x = value(next()) * 4; y = value(next()) * 4; break;
-        case 'r': wrap = value(next()) * 4; break;
+        case 'r': wrap = value(next()) * 4; break; // 0 starts a line for every letter
         case 's': tab = value(next()) * 4; break;
         case 'x': cw = value(next()) | 256; break; // so that 0 is a width too
         case 'y': ch = value(next()) | 256; break;
@@ -219,7 +225,7 @@ struct Printer : TextState {
             const bool text = c == ':' || c == ';';
             if (left() < (text ? 16 : 8)) break; // too short: what is there is printed
             for (uint8_t &b : bits) b = text ? uint8_t(hex(2)) : next();
-            if (wrap && x + (wide() ? 16 : 8) > wrap) newline();
+            wrapped(8);
             glyph(bits, 8, 8, 8, 8, (c == ',' || c == ';') && st.pad, 0);
             break;
         }
@@ -276,14 +282,14 @@ struct Printer : TextState {
         }
         case 10: newline(); break;
         case 11: {
-            const int v = value(next()), wasx = x, wasy = y, was_last = last;
+            // The next letter goes over the last one, whatever codes come between, and then it's back to here.
+            // Right after another accent code, "the last one" and "here" are where that code was and led to.
+            const int v = value(next());
+            back_x = x; back_y = y; back_last = last;
             x = letter_x + v % 4 - 2;
             y = letter_y + v / 4 - 8;
-            far = std::max(far, x);
-            if (!ending || p == end) break;
-            const uint8_t mark = next();
-            character(mark);
-            x = wasx; y = wasy; last = was_last; letter_x = x; letter_y = y; // where a second accent goes
+            letter_x = back_x; letter_y = back_y;
+            accent = true;
             break;
         }
         case 12: { const int v = value(next()); fg = v; d.ram[0x5f25] = uint8_t(v); break; }
