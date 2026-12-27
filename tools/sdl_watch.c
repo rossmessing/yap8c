@@ -2,7 +2,7 @@
 ** Stands in for a few SDL calls (LD_PRELOAD) to record what the user's own PICO-8 shows,
 ** without a screen or sound, and without waiting: SDL's clock is replaced by a counted one.
 ** It changes nothing in the program itself. Same output as watch.cpp.
-** WATCH_OUT: file. WATCH_SECONDS: how long to play (20).
+** WATCH_OUT: file. WATCH_SOUND: file. WATCH_SECONDS: how long to play (20).
 ** WATCH_KEYS: keys to press, as START-END:KEY in seconds, such as "3-3.5:p,5-5.1:x". */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -36,7 +36,16 @@ static void pass(double ms)
     if (paused || !spec.callback) return;
     due += spec.freq * ms / 1000;
     n = (int)due; due -= n; n *= spec.channels * 2;
-    if (n > 0 && n <= (int)sizeof buf) spec.callback(spec.userdata, buf, n);
+    if (n > 0 && n <= (int)sizeof buf) {
+        /* WATCH_SOUND: a file for all sound, from 1 s on this clock */
+        static FILE *sound; static int asked;
+        spec.callback(spec.userdata, buf, n);
+        if (!asked++ && getenv("WATCH_SOUND")) {
+            sound = fopen(getenv("WATCH_SOUND"), "wb");
+            fprintf(stderr, "sound %d Hz, format %x, %d channels, from %d\n", spec.freq, spec.format, spec.channels, (int)(now_ms - ms));
+        }
+        if (sound) fwrite(buf, 1, n, sound);
+    }
 }
 uint32_t SDL_GetTicks(void) { now_ms += 0.0005; return (uint32_t)now_ms; }
 uint64_t SDL_GetPerformanceCounter(void) { now_ms += 0.0005; return (uint64_t)(now_ms * 1e6); }

@@ -25,7 +25,7 @@ static void render(int n, uint32_t at, uint32_t at2, int ticks, std::vector<int>
 {
     *s = *was;
     Sound::Channel &c = s->channels[0];
-    c.wave.at = at; c.wave.at2 = at2;
+    c.voices[0].wave.at = at; c.voices[0].wave.at2 = at2;
     s->sfx(ram.data(), n, 0, 0, 0);
     out.resize(size_t(ticks) * 183);
     int32_t b[183];
@@ -49,7 +49,7 @@ int main(int argc, char **argv)
         for (size_t i = 0; i < ref.size(); ++i) ref[i] = int16_t(uint8_t(w[44 + i * 2]) | uint8_t(w[45 + i * 2]) << 8);
         size_t from = 0;
         while (from < ref.size() && !ref[from]) ++from;
-        if (from == ref.size()) { std::vector<int> none; render(n, was->channels[0].wave.at, was->channels[0].wave.at2, int(ref.size() / 183), none); *was = *s; continue; }
+        if (from == ref.size()) { std::vector<int> none; render(n, was->channels[0].voices[0].wave.at, was->channels[0].voices[0].wave.at2, int(ref.size() / 183), none); *was = *s; continue; }
         const int ticks = int(ref.size() / 183), first = int(from / 183) + 1;
         int look = std::min(ticks, first + 1);
         std::vector<int> v;
@@ -59,7 +59,7 @@ int main(int argc, char **argv)
             for (int i = 0; i + LEAD < int(ref.size()) && i < int(v.size()); ++i) e += std::abs(v[i] - ref[i + LEAD]);
             return e;
         };
-        uint32_t a = was->channels[0].wave.at & 65535, b = was->channels[0].wave.at2 & 131071;
+        uint32_t a = was->channels[0].voices[0].wave.at & 65535, b = was->channels[0].voices[0].wave.at2 & 131071;
         const uint32_t a0 = a, b0 = b;
         const double plain = far(a, b, ticks);
         double best = far(a, b, look);

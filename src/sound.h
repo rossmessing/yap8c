@@ -31,12 +31,17 @@ struct Sound {
         uint8_t key_was, volume_was, speed;
         uint32_t ticks;         // since it started
     };
-    struct Channel {
-        Track sfx, music, part; // part is the sound used as an instrument
-        uint8_t part_key, half;
-        int16_t rest[TICK / 2 + 1]; // for half speed: what the next tick will repeat
+    struct Voice {
+        Track part;             // the sound used as an instrument
+        uint8_t part_key;
         Tone tone;
         Wave wave;
+    };
+    struct Channel {
+        Track sfx, music;
+        Voice voices[2];        // for sfx, which is heard first, and for music, which goes on unheard meanwhile
+        uint8_t heard, half;
+        int16_t rest[TICK / 2 + 1]; // for half speed: what the next tick will repeat
         int32_t damp[2];
         uint32_t echo_at;
         int16_t echo[732];
@@ -64,7 +69,7 @@ struct Sound {
     int stat(const uint8_t *ram, int n) const; // 46..57
 
     void tick(const uint8_t *ram, int32_t *out, bool paused); // one tick of all channels, added up
-    void play(const uint8_t *ram, Channel &c, const Track *t, int number, int32_t *out);
+    void play(const uint8_t *ram, Channel &c, const Track *sfx, const Track *music, int number, int32_t *out);
 
 private:
     int streamed(bool smooth);

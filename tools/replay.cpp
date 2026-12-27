@@ -69,11 +69,13 @@ int main(int argc, char **argv)
     };
     std::FILE *pics = std::getenv("PICS") ? std::fopen(std::getenv("PICS"), "wb") : nullptr;
     const int from = std::getenv("FROM") ? std::atoi(std::getenv("FROM")) : 0, count = std::getenv("COUNT") ? std::atoi(std::getenv("COUNT")) : 1 << 30;
+    std::FILE *sound = std::getenv("SOUND") ? std::fopen(std::getenv("SOUND"), "wb") : nullptr; // 16 bits, 22050 Hz
     static uint8_t last[128 * 128];
     int shown = 0;
     // Slow frames take longer than the cart's clock says, so there is time to spare.
     for (uint32_t tick = 0; c.time60 < play.end && !c.finished && tick < play.end * 8 + 600; ++tick) {
         m->tick();
+        if (sound) std::fwrite(c.heard, sizeof c.heard[0], c.heard_count, sound);
         std::fwrite(m->output.data(), 1, m->output.size(), stdout);
         m->output.clear();
         if (!show) continue;
@@ -92,6 +94,7 @@ int main(int argc, char **argv)
         ++shown;
     }
     if (pics) std::fclose(pics);
+    if (sound) std::fclose(sound);
     if (keys) std::fclose(keys);
     if (!m->error.empty()) std::printf("error: %s\n", m->error.c_str());
     if (!show) std::printf("%s: %zu of %zu checks the same, %.1f of %.1f seconds\n", play.cart.c_str(), check - wrong, play.checks.size(), c.time60 / 60., play.end / 60.);
