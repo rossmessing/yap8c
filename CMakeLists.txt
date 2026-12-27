@@ -29,6 +29,8 @@ target_link_libraries(yap8c_start_test yap8c)
 add_test(NAME start COMMAND yap8c_start_test)
 add_test(NAME timing COMMAND yap8c_run ${CMAKE_SOURCE_DIR}/tools/timing_check.p8 3000)
 set_tests_properties(timing PROPERTIES PASS_REGULAR_EXPRESSION "result 15 of 15")
+add_test(NAME held COMMAND ${CMAKE_COMMAND} -E env KEYS=5-20:> $<TARGET_FILE:yap8c_run> ${CMAKE_SOURCE_DIR}/tests/held.p8 400)
+set_tests_properties(held PROPERTIES PASS_REGULAR_EXPRESSION "held 1\\+\\+\\+ 16 20 24 28\n")
 
 add_executable(yap8c_hostile_test tests/hostile.cpp)
 target_link_libraries(yap8c_hostile_test yap8c)

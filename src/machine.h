@@ -36,6 +36,7 @@ struct Core {
     uint32_t looped, since; // has the frame loop drawn yet; where the first frame's work is counted from
     uint32_t stepped, flips, heavy, again;     // updates done so far in this frame
     uint32_t mark;        // cycle count when the latest update began
+    uint32_t loop_start;  // what PICO-8 charges once, between the cart's own code and its first update
     uint32_t time60;      // cart time, in 60ths of a second
     uint32_t request;     // what the cart asked the machine to do
     uint32_t saving;      // cartdata() was called, with this name
@@ -45,7 +46,7 @@ struct Core {
     uint32_t paused, cursor, menu_was;
     uint32_t menu_due, menu_held; // the cart is seeing a start press; ticks start has been down
     uint32_t holding;     // the picture stays that of the cart before, until this one shows its own
-    uint32_t held[8][8];  // updates each button has been down
+    uint32_t held[8][8];  // updates each button has been down, without flips inside _update or _draw
     uint8_t input[8], pending[8], buttons[8]; // now, since last update, seen by the cart
     uint8_t stale[8]; // down since before the cart started: it doesn't see these until they are let go, as in PICO-8
     uint8_t keys[32];     // keyboard keys that are down, a bit for each SDL scan code

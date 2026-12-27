@@ -686,7 +686,7 @@ int api_step(lua_State *L) // (is_update60): begins one update
     // With these costs, here, in api_due and in api_flip, every stat(1) measured agrees exactly.
     const timing::Loop &cost = timing::loop(c.fps);
     if (c.stepped > 1) charge(L, cost.second_update);
-    else charge(L, (c.steps > 1 ? cost.update_slow : cost.update) + (c.looped ? 0 : cost.first));
+    else charge(L, (c.steps > 1 ? cost.update_slow : cost.update) + (c.looped ? 0 : cost.first + int(c.loop_start)));
     c.mark = G(L)->cpu;
     return 0;
 }

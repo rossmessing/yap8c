@@ -36,7 +36,11 @@ static const char LOOP[] =
     "fget,fillp,flr,fset,line,lshr,max,memcpy,memset,mget,mid,min,mset,ord,oval," \
     "ovalfill,pal,palt,peek,peek2,peek4,pget,poke,poke2,poke4,pset,rect,rectfill," \
     "rotl,rotr,sget,shl,shr,sin,spr,srand,sset,sspr,sub,time,tline,tonum,tostr"
-static const char HEAD[] = "local " NAMES "=" NAMES " ";
+// A function's constants after its 256th cost an extra instruction each time, and PICO-8 has used up about twice as many as
+// there are names here before a cart begins. The numbers are only there to count as constants. They are never reached.
+static const char HEAD[] = "local " NAMES "=" NAMES " do goto _y8 local _y8x={"
+    ".1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,"
+    ".1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1,.1} ::_y8:: end ";
 
 // Plain Lua costs exactly what PICO-8 charges for foreach.
 static const char PRELUDE[] = "function foreach(t,f) for v in all(t) do f(v) end end";
@@ -52,7 +56,7 @@ struct Header {
 static uint32_t layout()
 {
     // The first number is a revision: raise it when saved tables or fields change their meaning.
-    const uint32_t sizes[] = {13, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
+    const uint32_t sizes[] = {14, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
                               sizeof(TValue), sizeof(Node), sizeof(Proto), sizeof(CallInfo), OP_EXTRAARG,
                               // sizes alone can stay the same when a field is added
                               offsetof(Core, ticks), offsetof(Core, looped), offsetof(Core, saving), offsetof(Core, held), offsetof(Core, mouse_x), offsetof(Core, name),
@@ -202,6 +206,8 @@ bool Machine::load(const Cart &cart, const std::string &param, const std::string
         fail(why ? why : "syntax error");
         return false;
     }
+    // The same goes for what PICO-8 runs once after the cart's own code.
+    c.loop_start = uint32_t(timing::loop_start(clLvalue(co->top - 1)->p->sizek));
     lua_pushcfunction(co, api_step);
     lua_pushcfunction(co, api_due);
     lua_pushcfunction(co, api_flip);
@@ -363,7 +369,8 @@ void Machine::sample(bool clock)
     for (int p = 0; p < 8; ++p) {
         c.pending[p] = c.input[p] & ~c.stale[p] & 0xbf;
         c.ram[0x5f4c + p] = c.buttons[p];
-        for (int b = 0; b < 8; ++b) c.held[p][b] = c.buttons[p] >> b & 1 ? c.held[p][b] + 1 : 0;
+        // Where the clock stands still, btnp keeps its answer until the next update.
+        if (clock) for (int b = 0; b < 8; ++b) c.held[p][b] = c.buttons[p] >> b & 1 ? c.held[p][b] + 1 : 0;
     }
 }
 
