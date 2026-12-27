@@ -27,6 +27,8 @@ add_test(NAME state COMMAND yap8c_state_test ${CMAKE_SOURCE_DIR}/tests/lua/tortu
 add_executable(yap8c_start_test tests/start.cpp)
 target_link_libraries(yap8c_start_test yap8c)
 add_test(NAME start COMMAND yap8c_start_test)
+add_test(NAME timing COMMAND yap8c_run ${CMAKE_SOURCE_DIR}/tools/timing_check.p8 3000)
+set_tests_properties(timing PROPERTIES PASS_REGULAR_EXPRESSION "result 15 of 15")
 
 add_executable(yap8c_hostile_test tests/hostile.cpp)
 target_link_libraries(yap8c_hostile_test yap8c)

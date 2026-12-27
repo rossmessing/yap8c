@@ -402,8 +402,9 @@ void Machine::change_cart()
     const uint32_t what = c.request;
     const std::string name = c.name, next = what == BACK ? c.crumb : c.next, param = c.param, crumb = c.crumb;
     c.request = NOTHING;
-    // Measured: a cart started from another's _update or _draw always has a slow second frame. One started before that doesn't.
-    const bool looping = c.looped || c.stepped;
+    // Measured: a cart started from another's _update or _draw always has a slow second frame. One started before that doesn't,
+    // unless the cart that starts it was due one itself.
+    const bool slow = c.looped || c.stepped || c.again;
     store_now(); // what it saved in its last moments
     if (what == STOP) { present(); c.finished = 1; return; }
     // The next cart finds all other memory as this one left it. Some games pass things on that way.
@@ -414,7 +415,7 @@ void Machine::change_cart()
         std::copy(shown.begin(), shown.end(), c.shown);
         std::copy(regs.begin(), regs.end(), c.shown_regs);
         c.holding = 1;
-        c.again = looping;
+        c.again = slow;
         std::copy(was.begin() + Cart::DATA, was.begin() + 0x5f00, c.ram + Cart::DATA);
         std::copy(was.begin() + 0x5f80, was.end(), c.ram + 0x5f80);
     };

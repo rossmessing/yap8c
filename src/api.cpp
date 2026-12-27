@@ -259,7 +259,7 @@ static int m_memcpy(lua_State *L)
     int n = int(int16_t(lua_tointeger(L, 3)));
     if (n <= 0) return 0; // lengths over 32767 are negative numbers, and do nothing
     if (to == from) return 0; // costs nothing
-    charge(L, at_least(2, n / 4 * 2));
+    charge(L, at_least(2, (n + 1) / 4 * 2));
     if (n > 0x10000 - to) n = 0x10000 - to;
     if (n > 0x10000 - from) n = 0x10000 - from;
     copy_memory(running->core().ram, to, from, n);
@@ -272,7 +272,7 @@ static int m_memset(lua_State *L)
     const int to = int(lua_tointeger(L, 1)) & 0xffff;
     int n = int(int16_t(lua_tointeger(L, 3)));
     if (n <= 0) return 0; // lengths over 32767 are negative numbers, and do nothing
-    charge(L, at_least(2, (n + 2) / 4 * 2));
+    charge(L, at_least(2, (n + 1) / 4 * 2));
     if (n > 0x10000 - to) n = 0x10000 - to;
     fill_memory(running->core().ram, to, int(lua_tointeger(L, 2)), n);
     wrote(running->core().ram, to, n);

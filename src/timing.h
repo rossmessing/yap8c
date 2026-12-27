@@ -2,7 +2,7 @@
 #pragma once
 #include <cstdint>
 // How PICO-8 paces frames, in its virtual CPU cycles. All measured on PICO-8 0.2.7: when a new version comes out, run
-// tools/check_costs.sh and tools/check_pace.py against it, and the start test, whose expected answers are PICO-8's.
+// tools/timing_check.p8 in it first, then tools/check_costs.sh and tools/check_pace.py against it, and the start test, whose expected answers are PICO-8's.
 // Costs that belong to one function are next to it, in api.cpp, api_draw.cpp and draw.cpp. Those of Lua's instructions
 // are the table yap8c_opcost in z8lua.
 namespace yap8c::timing {
