@@ -486,9 +486,9 @@ void Machine::run()
         g->cpulimit += slice;
         // Outside _update and _draw the clock and the buttons move on with every full frame of work. The next
         // one begins where this one really ended: a reload() can go well past its end. That is after the instruction
-        // that ran over, while the cart has stopped before it here: 4 cycles more, measured with all kinds of work.
+        // that ran over, while the cart has stopped before it here.
         if (!c.stepped && c.spent & 1) {
-            c.since = g->cpu + 4;
+            c.since = g->cpu + timing::NEXT_THIRTIETH;
             g->cpulimit = c.since + slice;
             sample();
         }
@@ -502,7 +502,7 @@ void Machine::run()
         c.paid = spread ? c.spent : 1;
         g->cpulimit = spread ? slice : budget() * c.steps;
         // Measured: starting a cart costs a little, and so does coming back from the cart's own flip().
-        g->cpu = !c.frames ? 314 : c.stepped || !c.looped ? 2 : 0;
+        g->cpu = !c.frames ? timing::CART_START : c.stepped || !c.looped ? timing::AFTER_FLIP : 0;
         c.since = 0;
     }
     g->preempting = 0;

@@ -1,5 +1,6 @@
 // yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
 #pragma once
+#include "timing.h"
 #include "arena.h"
 #include "cart.h"
 #include "draw.h"
@@ -65,7 +66,7 @@ struct Core {
 
 class Machine {
 public:
-    static constexpr uint32_t CYCLES_PER_SECOND = 8u << 20;
+    static constexpr uint32_t CYCLES_PER_SECOND = timing::CYCLES_PER_SECOND;
 
     Machine();
     ~Machine();
