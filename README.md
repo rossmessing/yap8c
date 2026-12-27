@@ -76,6 +76,12 @@ Its files must not be committed.
 The d-pad moves. PICO-8's O button is on RetroPad A and X is on B. The first core option,
 **O and X buttons**, swaps them, also while playing. Start opens the pause menu.
 
+## Slowdown
+
+Games slow down where they do in PICO-8, and some are tuned around that. To have less of it, set the core
+option **CPU speed** to 2x or 4x. A few games do more work when there is time to spare, so they may behave
+differently.
+
 ## Saves
 
 What a game saves goes into `yap8c/NAME.p8d.txt` in RetroArch's saves folder, where NAME is the one the

@@ -321,7 +321,7 @@ void retro_set_environment(retro_environment_t env)
     s_env = env;
     static const retro_variable options[] = {
         {"yap8c_buttons", "O and X buttons; O on A, X on B|O on B, X on A"},
-        {"yap8c_cpu", "CPU speed; Accurate|2x (less slowdown)|4x (no slowdown)"},
+        {"yap8c_cpu", "CPU speed; Accurate|2x (less slowdown)|4x (almost no slowdown)"},
         {"yap8c_spread", "Spread out heavy frames (for slow devices); " SPREAD_CHOICES},
         {nullptr, nullptr},
     };
