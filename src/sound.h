@@ -17,10 +17,11 @@ struct Sound {
         int32_t wobble;         // vibrato, in 128ths
         uint8_t wave;           // 0..7, or 8 + n for the waveform drawn in sound n
         uint8_t key, buzz, detune, noiz, reverb, dampen;
+        uint8_t after, after_dampen; // the filters that stay when the sound has ended
     };
     struct Wave {               // where each channel's waves have got to
         uint32_t at, at2;
-        int32_t noise, held;
+        int32_t noise, held, held_was;
         uint32_t left, random, turn;
     };
     struct Track {              // a sound being played

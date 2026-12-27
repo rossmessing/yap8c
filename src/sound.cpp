@@ -24,7 +24,7 @@ struct Sfx {
     int end() const { return data[67] & 127; }
     bool drawn() const { return data[66] & 128; }
     bool loops() const { return end() > begin(); }
-    int length() const { return end() == 0 && begin() > 0 ? std::min(begin(), 32) : 32; }
+    int length() const { return drawn() ? 1 : end() == 0 && begin() > 0 ? std::min(begin(), 32) : 32; }
 };
 
 // ---- pitch ----
@@ -85,8 +85,10 @@ static int noise(const Sound::Tone &t, Sound::Wave &w)
 {
     const int key = std::min<int>(t.key, 63);
     if (t.noiz) { // a new level now and then
-        if (w.left == 0 || w.left > uint32_t(64 - key)) { w.left = 64 - key; w.held = among(w, 128998); }
+        const int each = 64 - key;
+        if (w.left == 0 || w.left > uint32_t(each)) { w.left = uint32_t(each); w.held_was = w.held; w.held = among(w, 128998); }
         --w.left;
+        if (t.dampen == 2) return w.held - (w.held - w.held_was) * int(w.left) / each; // ramps from level to level
         return w.held;
     }
     // a walk that is clipped after each sample. Quiet notes take smaller steps, which makes them duller
@@ -113,6 +115,7 @@ static void synth(const uint8_t *ram, const Sound::Tone &t, Sound::Wave &w, int3
     const int64_t loud = t.volume;
     if (t.wave == 6) {
         for (int i = 0; i < count; ++i) out[i] = int32_t(noise(t, w) * loud / (LOUDEST * 16));
+        if (!t.noiz) w.at += uint32_t(t.step) * uint32_t(count); // the next note goes on from there. A detuned second wave waits
         return;
     }
     // Most sounds can be two waves: one, and one at half its volume.
@@ -126,7 +129,7 @@ static void synth(const uint8_t *ram, const Sound::Tone &t, Sound::Wave &w, int3
     Sound::Tone u = t;
     if (t.wave == 7) u.wave = 0;
     w.at &= 65535; w.at2 &= 131071;
-    const bool quieter = t.wave == 7 || !step2;
+    const bool quieter = t.wave >= 7 || !step2;
     for (int i = 0; i < count; ++i) {
         int64_t v = shape(ram, u, w.at);
         if (step2 || own) {
@@ -154,6 +157,7 @@ static Sound::Tone tone_of(const uint8_t *ram, const Sound::Track &t, int shift 
     const int f = s.filters();
     o.wave = s.wave(n);
     o.noiz = f >> 1 & 1; o.buzz = f >> 2 & 1; o.detune = f / 8 % 3; o.reverb = f / 24 % 3; o.dampen = f / 72 % 3;
+    o.after = o.reverb; o.after_dampen = o.dampen;
     const int effect = s.effect(n);
     switch (effect) {
     case 1:
@@ -207,7 +211,9 @@ static void advance(const uint8_t *ram, Sound::Track &t, bool stops_early)
     if (s.loops()) { if (!t.released && t.note >= uint32_t(s.end())) t.note = uint32_t(s.begin()); return; }
     if (stops_early) {
         int last = s.length();
-        while (last > 0 && s.volume(last - 1) == 0) --last;
+        // A slide down to silence can be heard, and so counts, after a note that sounds or slides.
+        auto slides = [&](int i) { return i > 0 && s.effect(i) == 1 && (s.volume(i - 1) || s.effect(i - 1) == 1); };
+        while (last > 0 && s.volume(last - 1) == 0 && !slides(last - 1)) --last;
         if (t.note >= uint32_t(last)) t.ended = 1;
     }
     if (!t.full && t.note >= uint32_t(s.length())) t.ended = 1;
@@ -224,7 +230,7 @@ static Sound::Tone voice_tone(const uint8_t *ram, Sound::Voice &c, const Sound::
         const Sfx s(ram, track->sfx);
         const int note = int(track->note), n = s.wave(note), key = s.key(note), effect = s.effect(note);
         if (!s.custom(note)) start(c.part, -1, 0, -1);
-        else if (Sfx(ram, n).drawn()) now.wave = uint8_t(8 + n);
+        else if (const Sfx d(ram, n); d.drawn()) { now.wave = uint8_t(8 + n); if (d.data[65] & 1) now.step /= 2; } // an octave lower
         else {
             // The instrument carries on when the pitch stays the same, or slides. Effect 3 swaps that.
             if (track->ticks == 0) { start(c.part, -1, 0, -1); c.part_key = 255; }
@@ -235,6 +241,7 @@ static Sound::Tone voice_tone(const uint8_t *ram, Sound::Voice &c, const Sound::
             else { c.part.sfx = int16_t(n); advance(ram, c.part, false); }
             Sound::Tone o = tone_of(ram, c.part, now.pitch - (24 << 8), true);
             o.step = o.step * (128 + now.wobble) >> 7;
+            o.after = now.reverb; o.after_dampen = now.dampen;
             o.volume = int(int64_t(o.volume) * now.volume / LOUDEST);
             o.buzz |= now.buzz; o.noiz |= now.noiz;
             o.detune = std::max(o.detune, now.detune); o.reverb = std::max(o.reverb, now.reverb); o.dampen = std::max(o.dampen, now.dampen);
@@ -268,7 +275,7 @@ void Sound::play(const uint8_t *ram, Channel &c, const Track *sfx, const Track *
         if (track) synth(ram, now, v.wave, one, TICK);
         else { // between sounds the wave waits where the last one faded out. A silent note takes it back to the beginning.
             if (v.tone.volume > 0) { v.wave.at = old.at; v.wave.at2 = old.at2; }
-            now.reverb = v.tone.reverb; now.dampen = v.tone.dampen;
+            now.reverb = now.after = v.tone.after; now.dampen = now.after_dampen = v.tone.after_dampen; // an instrument's own end with it
         }
         for (int k = 0; k < BLEND; ++k) one[k] = (before[k] * (BLEND - k) + one[k] * k) / BLEND;
         v.tone = now;
@@ -279,7 +286,7 @@ void Sound::play(const uint8_t *ram, Channel &c, const Track *sfx, const Track *
 
     const int reverb = ram[0x5f41] >> number & 1 ? 2 : ram[0x5f41] >> (number + 4) & 1 ? 1 : now.reverb;
     static const uint8_t slower[4] = {1, 2, 4, 16}; // 1 leaves the sound as it is
-    const int heavy = ram[0x5f43] >> number & 17, dampen = slower[heavy ? (heavy & 1) * 2 + (heavy >> 4) : now.dampen];
+    const int heavy = ram[0x5f43] >> number & 17, dampen = slower[heavy ? (heavy & 1) * 2 + (heavy >> 4) : now.wave == 6 && now.noiz && now.dampen == 2 ? 0 : now.dampen];
     for (int i = 0; i < TICK; ++i) {
         int v = out[i];
         if (reverb) v += c.echo[(c.echo_at + 732 - 366 * reverb) % 732] / 2;

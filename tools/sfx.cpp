@@ -1,11 +1,15 @@
 // yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
 // yap8c_sfx CART.p8 REF_PREFIX [-v N] : plays each sound of a cart and compares it with the
 // recordings REF_PREFIX_0.wav ... that PICO-8 exported. PICO-8 starts a sound wherever the
-// last one left the wave, so that place is looked for first.
+// last one left the wave, so that place is looked for first. OURS=prefix: writes our samples. HEARD=1: also how different they sound, in decibels: the
+// mean difference of 24 bands of pitch, moment by moment while there is sound ("now") and over the whole sound ("overall"), and in brackets
+// that between two runs of ours that only differ in their random numbers.
 #include "cart.h"
 #include "sound.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,6 +34,45 @@ static void render(int n, uint32_t at, uint32_t at2, int ticks, std::vector<int>
     out.resize(size_t(ticks) * 183);
     int32_t b[183];
     for (int t = 0; t < ticks; ++t) { s->tick(ram.data(), b, false); std::copy(b, b + 183, out.begin() + t * 183); }
+}
+
+// Loudness in 24 bands as wide as the ear's, for every 46 ms.
+using Bands = std::array<double, 24>;
+static std::vector<Bands> bands(const std::vector<int> &v, size_t from)
+{
+    constexpr int N = 2048;
+    static const int edge[25] = {20, 100, 200, 300, 400, 510, 630, 770, 920, 1080, 1270, 1480, 1720, 2000, 2320, 2700, 3150, 3700, 4400, 5300, 6400, 7700, 9000, 10000, 11025};
+    std::vector<Bands> out;
+    for (size_t at = from; at < v.size(); at += N / 2) {
+        std::vector<std::complex<double>> f(N);
+        for (int i = 0, j = 0; i < N; ++i) {
+            f[size_t(j)] = at + size_t(i) < v.size() ? v[at + size_t(i)] * (.5 - .5 * std::cos(6.283185307 * i / N)) : 0;
+            int bit = N / 2; while (j & bit) { j ^= bit; bit /= 2; } j |= bit;
+        }
+        for (int m = 2; m <= N; m *= 2) for (int k = 0; k < m / 2; ++k) {
+            const auto w = std::polar(1., -6.283185307 * k / m);
+            for (int i = k; i < N; i += m) { const auto a = f[size_t(i)], b = f[size_t(i + m / 2)] * w; f[size_t(i)] = a + b; f[size_t(i + m / 2)] = a - b; }
+        }
+        Bands e{};
+        for (int k = 1, b = 0; k < N / 2; ++k) { while (b < 23 && k * 22050. / N >= edge[b + 1]) ++b; e[size_t(b)] += std::norm(f[size_t(k)]) / N; }
+        out.push_back(e);
+    }
+    return out;
+}
+// Bands much quieter than the loudest one, or than speech, count as silent.
+static double apart(const Bands &a, const Bands &b)
+{
+    double top = 3e5, sum = 0; int n = 0;
+    for (int i = 0; i < 24; ++i) top = std::max({top, a[size_t(i)], b[size_t(i)]});
+    for (int i = 0; i < 24; ++i) if (a[size_t(i)] > top / 3000 || b[size_t(i)] > top / 3000) { sum += std::abs(10 * std::log10((a[size_t(i)] + top / 3000) / (b[size_t(i)] + top / 3000))); ++n; }
+    return n ? sum / n : 0;
+}
+static std::pair<double, double> heard(const std::vector<Bands> &a, const std::vector<Bands> &b)
+{
+    double now = 0; Bands x{}, y{}; int loud = 0;
+    const size_t n = std::min(a.size(), b.size());
+    for (size_t t = 0; t < n; ++t) { now += apart(a[t], b[t]); loud += *std::max_element(a[t].begin(), a[t].end()) > 100 || *std::max_element(b[t].begin(), b[t].end()) > 100; for (size_t i = 0; i < 24; ++i) { x[i] += a[t][i] / double(n); y[i] += b[t][i] / double(n); } }
+    return {now / std::max(loud, 1), apart(x, y)}; // silence says nothing
 }
 
 int main(int argc, char **argv)
@@ -80,6 +123,7 @@ int main(int argc, char **argv)
         }
         const bool ran_on = far(a, b, ticks) >= plain;
         if (ran_on) far(a0, b0, ticks);
+        const Sound before = *was;
         *was = *s; was->channels[0].sfx.sfx = -1;
         int worst = 0, off = 0, count = 0, begin = -1; double sum = 0, power = 0, ours = 0;
         for (size_t i = 0; i + LEAD < ref.size(); ++i) {
@@ -89,6 +133,20 @@ int main(int argc, char **argv)
         }
         ++all; const bool ok = off * 200 <= count; good += ok;
         if (only >= 0 ? n == only : !ok) std::printf("%2d%s: %.1f%% of samples differ, from tick %d, sample %d; error %.4f, loudness %.3f\n", n, ran_on ? "" : "*", off * 100. / count, begin / 183, begin, std::sqrt(sum / power), std::sqrt(ours / power));
+        if (const char *d = std::getenv("OURS")) { std::ofstream o(d + std::to_string(n)); for (int x : v) o << x << "\n"; }
+        if (std::getenv("HEARD") && (only >= 0 ? n == only : !ok)) {
+            const auto theirs = bands(ref, LEAD), ours_ = bands(v, 0);
+            std::vector<int> v2;
+            const Sound end = *s;
+            const uint32_t k = a, k2 = b;
+            Sound keep = *was; *was = before;
+            for (auto &c : was->channels[0].voices) c.wave.random ^= 0x55aa1234;
+            render(n, ran_on ? a0 : k, ran_on ? b0 : k2, ticks, v2);
+            *was = keep; *s = end;
+            const auto [now, all_] = heard(theirs, ours_);
+            const auto [now2, all2] = heard(bands(v2, 0), ours_);
+            std::printf("   %2d heard: now %.1f (%.1f), overall %.1f (%.1f)\n", n, now, now2, all_, all2);
+        }
         if (n == only) for (int t = 0; t < ticks; ++t) { // error and loudness of each bad tick
             double e = 0, r = 0, m = 0;
             for (int i = t * 183; i < t * 183 + 183 && i + LEAD < int(ref.size()); ++i) { const double q = ref[i + LEAD], d = v[i] - q; e += d * d; r += q * q; m += double(v[i]) * v[i]; }
