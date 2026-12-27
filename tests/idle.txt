@@ -1,0 +1,4 @@
+yap8c play 1
+cart x
+seed 1
+end 4000

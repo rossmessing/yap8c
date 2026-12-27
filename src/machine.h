@@ -24,6 +24,8 @@ struct Core {
     uint32_t finished;    // cart returned or failed
     uint32_t wait;        // host frames left before the cart may continue
     uint32_t spent;       // host frames used by the frame being made
+    uint32_t share;       // ... which are always a multiple of this
+    uint32_t late, unshown; // frames left to show at the end of their time; is one waiting for that?
     uint32_t fps;         // 30 or 60
     uint32_t load;        // cycles used by the last presented frame
     uint32_t boost;       // 1 is real speed. More gives slow carts extra CPU.

@@ -21,12 +21,13 @@ namespace yap8c {
 
 static constexpr size_t BLOCK = YAP8C_ARENA_SIZE;
 
-// Added after the cart's own code, as PICO-8 does, so that it sees the cart's locals.
+// Added after the cart's own code, as PICO-8 does, so that it sees the cart's locals. A function of its own,
+// because names after a function's 256th are slower, which PICO-8's loop doesn't notice.
 static const char LOOP[] =
-    "\nlocal _y8step,_y8due,_y8flip=... if _init then _init() end "
+    "\nreturn(function(_y8step,_y8due,_y8flip) if _init then _init() end "
     "while _update60 or _update or _draw do "
-    "repeat _y8step(_update60) if _update60 then _update60() elseif _update then _update() end until _y8due() "
-    "if _draw then _draw() end _y8flip() end";
+    "repeat _y8step(_update60) if _update60 then _update60() elseif _update then _update() else _y8due(1) end until _y8due() "
+    "if _draw then _draw() end _y8flip() end end)(...)";
 
 // PICO-8 makes these local to every cart, so they still work where _ENV is replaced.
 // Same line as the cart's first, which keeps line numbers right.
@@ -51,7 +52,7 @@ struct Header {
 static uint32_t layout()
 {
     // The first number is a revision: raise it when saved tables or fields change their meaning.
-    const uint32_t sizes[] = {11, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
+    const uint32_t sizes[] = {12, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
                               sizeof(TValue), sizeof(Node), sizeof(Proto), sizeof(CallInfo), OP_EXTRAARG,
                               // sizes alone can stay the same when a field is added
                               offsetof(Core, ticks), offsetof(Core, looped), offsetof(Core, saving), offsetof(Core, held), offsetof(Core, mouse_x), offsetof(Core, name),
@@ -463,7 +464,10 @@ void Machine::run()
     else c.menu_held = 0;
     if ((start && c.finished) || c.menu_held > 30) { open_menu(); return; }
     if (c.finished) return;
-    if (c.wait) { --c.wait; return; }
+    if (c.wait) {
+        if (!--c.wait && c.unshown) { present(); c.unshown = 0; }
+        return;
+    }
 
     global_State *g = G(c.L);
     const bool resumed = g->preempting, over = resumed && c.used == c.paid; // over: past its budget
@@ -481,14 +485,15 @@ void Machine::run()
         if (!c.stepped && c.spent & 1) sample();
     }
     else {
-        c.spent = (c.fps == 60 ? 1 : 2) * c.steps;
+        c.share = c.spent = (c.fps == 60 ? 1 : 2) * c.steps;
         // Normally at once. Spread out, the picture and the clock keep the same pace, but a heavy
         // frame's picture comes a little later, and no host frame has more than its share to do.
         c.used = 1;
         const bool spread = c.spread && c.frames; // the first frame finds out how long frames are
         c.paid = spread ? c.spent : 1;
         g->cpulimit = spread ? slice : budget() * c.steps;
-        g->cpu = 0;
+        // Measured: starting a cart costs a little, and so does coming back from the cart's own flip().
+        g->cpu = !c.frames ? 314 : c.stepped || !c.looped ? 2 : 0;
     }
     g->preempting = 0;
     g->stuck = 0;
@@ -504,7 +509,7 @@ void Machine::run()
         return;
     }
     c.load = g->cpu;
-    if (!over && c.fps == 60 && c.spent > c.steps) c.spent = c.steps; // the first frame finds out how long it is
+    if (!over && c.fps == 60 && !c.frames) c.spent = c.share = 1; // the first frame finds out how long it is
     if (status == LUA_YIELD) {
         if (c.request > FLIPPED) { change_cart(); return; }
         if (c.menu_due) {
@@ -515,10 +520,14 @@ void Machine::run()
         c.holding = 0;
         if (c.request == FLIPPED) sample(!c.stepped); // inside _update and _draw the clock stands still
         c.request = NOTHING;
+        c.wait = over ? (c.share - c.spent % c.share) % c.share : c.spent > c.used ? c.spent - c.used : 0;
+        // PICO-8 shows a picture when its time is over. At full speed there is no need to wait for that, but
+        // near slow frames, which are always shown late, the pictures would come unevenly.
+        if (over && c.frames) c.late = 60;
+        else if (c.late && c.share <= (c.fps == 60 ? 1 : 2)) --c.late;
         ++c.frames;
-        present();
-        if (!over) c.wait = c.spent > c.used ? c.spent - c.used : 0;
-        else if (c.fps == 30 && c.spent & 1) c.wait = 1;
+        c.unshown = c.late && c.wait && !c.paused;
+        if (!c.unshown) present();
     }
     else if (status == LUA_OK) { present(); c.finished = 1; }
     else fail(lua_isstring(c.cart, -1) ? lua_tostring(c.cart, -1) : "error");

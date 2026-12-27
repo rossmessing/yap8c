@@ -640,8 +640,7 @@ static int s_stat(lua_State *L)
     // Kilobytes, of which PICO-8 allows 2048. Values here are twice the size of PICO-8's.
     case 0: lua_gc(L, LUA_GCCOLLECT, 0); [[fallthrough]];
     case 99: push_bits(L, int32_t(uint32_t(gettotalbytes(G(L))) << 5)); break;
-    // A frame starts at 2: then every load measured agrees to the last digit.
-    case 1: push_bits(L, int32_t((uint64_t(G(L)->cpu + 2) << 16) / budget)); break;
+    case 1: push_bits(L, int32_t((uint64_t(G(L)->cpu) << 16) / budget)); break;
     case 5: lua_pushinteger(L, 43); break;
     case 6: lua_pushstring(L, c.param); break;
     case 7: lua_pushinteger(L, int(c.fps / c.steps)); break;
@@ -687,16 +686,19 @@ int api_step(lua_State *L) // (is_update60): begins one update
     const uint32_t start = G(L)->cpu;
     // The first frame counts what _init and the code outside functions did, back to the last 1/30 s.
     if (!c.looped && c.stepped == 1) c.since = start - start % machine_of(L)->thirtieth();
-    // What PICO-8's loop costs beyond ours, here and in api_due. It decides close calls.
-    if (c.stepped == 1) charge(L, (c.fps == 60 ? 47 : 124) + (c.steps > 1 ? 34 : 0));
+    // What PICO-8's loop costs beyond ours, here, in api_due and in api_flip. Every stat(1) measured agrees exactly.
+    const bool fast = c.fps == 60, slow = c.steps > 1;
+    if (c.stepped > 1) charge(L, fast ? -6 : -10);
+    else charge(L, (slow ? fast ? 86 : 154 : fast ? 48 : 124) + (c.looped ? 0 : fast ? 54 : 46));
     c.mark = G(L)->cpu;
     return 0;
 }
 
-int api_due(lua_State *L) // time to draw?
+int api_due(lua_State *L) // time to draw? Or with an argument: there is no _update
 {
+    if (!lua_isnone(L, 1)) { charge(L, core().steps > 1 ? -9 : 26); return 0; }
     const bool due = core().stepped >= core().steps;
-    if (due) charge(L, 54);
+    if (due) charge(L, core().fps == 30 && core().steps > 1 ? 50 : 52);
     lua_pushboolean(L, due);
     return 1;
 }
@@ -716,8 +718,9 @@ int api_flip(lua_State *L) // the loop's own flip
 {
     Core &c = core();
     // PICO-8 draws half as often once an update and a draw don't fit in one frame.
-    charge(L, 130); // as in api_step
-    const bool last = over(L, c.steps > 1 ? c.mark : c.mark + 24);
+    const int fast = c.fps == 60;
+    charge(L, 130 + (c.steps > 1 ? 2 : fast)); // as in api_step
+    const bool last = over(L, c.steps > 1 ? c.mark : c.mark + 24 - fast);
     // A slow frame counts twice: for the next frame, and for the one after it.
     bool next = last, after = heavy(L);
     if (c.flips) after = (next = c.heavy) && last;
