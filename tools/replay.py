@@ -5,6 +5,8 @@ replay.py --made-up CART [SECONDS [SEED]]: writes a recording of random but game
 
 The cart gets a few lines in front, for both players alike, that replace btn() and btnp() by the recorded buttons.
 They go by the cart's own clock, so a slow frame doesn't shift anything. Everything stays under build/replay.
+replay.py --again [NAME...]: plays all that were compared before in yap8c only, and compares with the pictures PICO-8 showed
+then. Takes seconds, and fails when one agrees less than the last time. --accept instead takes today's results as the new mark.
 Carts that a cart asks for come along, from the folder it is in. Give the recordings of one session, "A+B+C", to play
 them as one. Not replayed: the mouse, the keyboard, and carts that read buttons from memory."""
 import bisect, os, random, re, shutil, subprocess, sys, time
@@ -178,9 +180,40 @@ def made_up(cart, seconds=60, seed=1):
     open(f, "w").write(f"yap8c play 1\ncart {cart}\nseed {int(seed) * 0x1234567 & 0x7fffffff:08x}\n" + "".join(f"press {t} {d} 0\n" for t, d in out) + f"end {int(seconds) * 60}\n")
     return f
 
+def again(name):
+    """Places where yap8c now parts from what PICO-8 showed, and the pictures it showed; None if it can't be told."""
+    play, cart, folder = (f"{O}/{name}{e}" for e in (".txt", ".p8", ".d")); free = False
+    if os.path.isdir(folder): cart = folder + "/" + read(play)["cart"]
+    elif os.path.exists(cart): free = b"stop watching" in open(cart, "rb").read()
+    if not os.path.exists(cart): return None
+    f = f"{O}/{name}.again"
+    try: open(f, "wb").write(subprocess.run([B + "/yap8c_replay", "--free" if free else "--show", cart, play], capture_output=True, timeout=100, env=dict(os.environ, PICS=os.devnull, COUNT="0")).stdout)
+    except subprocess.TimeoutExpired: return [999, 0]
+    a, b = pics(f), pics(f"{O}/{name}.their"); os.remove(f)
+    if len(b) < 60: return None # PICO-8 couldn't play it
+    d = compare(a, b)
+    return [len(d) if a else 999, len(a), d[0][0] if d else -1]
+
+def all_again(names, accept):
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+    mark = O + "/again.json"; before = json.load(open(mark)) if os.path.exists(mark) else {}
+    names = names or sorted(f[:-6] for f in os.listdir(O) if f.endswith(".their") and os.path.exists(f"{O}/{f[:-6]}.txt"))
+    if not names: print("nothing to compare: play something in PICO-8 first, see above"); return 77
+    with ThreadPoolExecutor(int(os.environ.get("JOBS", 6))) as e: now = {n: r for n, r in zip(names, e.map(again, names)) if r}
+    worse = [n for n in now if n in before and (now[n][0] > before[n][0] or now[n][1] < before[n][1] * .9)]
+    better = [n for n in now if n in before and now[n][0] < before[n][0]]
+    for word, l in (("worse", worse), ("better", better)):
+        for n in l: print(f"{word}: {n}: {now[n][0]} places differ, first at picture {now[n][2]} of {now[n][1]}. Before: {before[n][0]}")
+    print(f"{len(now)} recordings, {sum(r[1] for r in now.values())} pictures: {sum(r[0] == 0 for r in now.values())} the same as in PICO-8, {sum(0 < r[0] < 3 for r in now.values())} differ in one or two places, " + (f"{len(worse)} WORSE THAN BEFORE" if worse else "none worse than before"))
+    new = {**before, **(now if accept else {n: r for n, r in now.items() if n not in before})}
+    if new != before: json.dump(new, open(mark, "w"), indent=0, sort_keys=True)
+    return worse != [] and not accept
+
 os.makedirs(O, exist_ok=True)
 a = sys.argv[1:]
 if not a: sys.exit(__doc__)
+if a[0] in ("--again", "--accept"): sys.exit(all_again(a[1:], a[0] == "--accept"))
 if a[0] == "--made-up": a = [made_up(*a[1:])]
 a = [join(x.split("+")) if "+" in x else x for x in a]
 if len(a) > 1: # several at a time, each with its own output

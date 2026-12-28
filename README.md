@@ -51,25 +51,16 @@ has to be in libretro's own collection (`dist/info` in libretro-super), so Retro
 For H700 handhelds with muOS: `tools/build_cube.sh`, then `tools/install_cube.sh`. That version starts with
 **Spread out heavy frames** on; the others start with it off.
 
-`tools/check_carts.sh FOLDER` plays every cart in a folder, checking save states on the
-way. `tools/check_draw.sh` and `tools/check_costs.sh` compare pictures and CPU costs with
-output captured from PICO-8 (carts in `tests/ref` and from `tools/calibrate.py`).
+### Is it right?
 
-Sound is compared with recordings too: `tools/sound_carts.py` and `tools/live_carts.py`
-write the carts, `tools/cube_sound.sh` records them in your own PICO-8 on a handheld, and
-`tools/check_sound.sh` and `tools/live_compare.py` compare.
+`tools/check.sh` builds yap8c and runs every check in about a minute. Most of them compare it with answers from your own copy of
+PICO-8: what functions return and draw, how many cycles they take, how sounds sound, and every picture of whole games. PICO-8
+is only run and observed, never disassembled. Its files, its answers and other people's carts must not be committed.
 
-`tools/fuzz.py` looks for differences by itself: it writes random carts, runs them in yap8c and in your own copy
-of PICO-8, and cuts each difference down to a line or two. `tools/vm_setup.sh` makes the small Linux machine it
-runs PICO-8 in (on a Mac with an ARM processor).
+[Working on yap8c](docs/development.md) explains the code, the checks, and how to do common changes.
 
-To compare whole plays, make a folder `recordings` in `saves/yap8c`. While it is there, the core writes down every play:
-the buttons, the random seed and the saved numbers. `tools/replay.py FILE` plays a recording again in yap8c and in your
-own copy of PICO-8, and compares every picture. `tools/replay.py --made-up CART` does the same with invented presses.
-
-To check CPU costs, run the carts from `tools/calibrate.py write SET` in your own copy of
-PICO-8 and compare the output. PICO-8 is only run and observed, never disassembled.
-Its files must not be committed.
+If a game looks or sounds wrong, a recording of it helps most. Make a folder `recordings` in `saves/yap8c`. While it is there,
+the core writes down every play: the buttons, the random seed and the saved numbers.
 
 ## Controls
 
@@ -105,8 +96,8 @@ Save states may stop loading after an update of yap8c. Rely on the game's own sa
 - State files are trusted. A deliberately corrupted file could crash the core.
 - Carts can only read files in their own folder and the folders below it, up to 4 MB each.
 - Noise is random, so it matches PICO-8 in loudness and character, not sample by sample.
-- Slides can be off by one pitch step in 1554, and some sounds that use other sounds as
-  instruments drift slightly in phase. `stat` sound values can be one tick apart.
+- Sounds that are not the same sample by sample, such as slides, sound the same or nearly so: at most 1.5 dB off
+  in our tests, in sounds that use others as instruments. `stat` sound values can be one tick apart.
 - Carts that read the keyboard work, but RetroArch uses many keys itself. Its Game Focus mode
   (Scroll Lock by default) passes them all to the cart.
 - RetroArch may open `.p8.png` files as pictures. Turn off Settings > User Interface >

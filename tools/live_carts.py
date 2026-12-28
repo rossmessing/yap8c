@@ -26,8 +26,15 @@ CARTS["twin"] = {0: "r=sfx(6) sfx(6)", 20: "r=sfx(6) sfx(6,2)", 40: "sfx(3) sfx(
 CARTS["cross"] = {0: "music(0)", 20: "sfx(8,0,0,12)", 98: "sfx(8,1)", 150: "sfx(-1,1)", 200: "music(10,0,15)", 220: "sfx(8,3)", 300: "sfx(-1)", 330: "music(10)", 340: "sfx(8,2,0,2) sfx(8,3)", 360: "sfx(-1)", 380: "music(4)", 390: "sfx(8,1,0,30)"}
 CARTS["busy"] = {0: "r=sfx(9)", 20: "r=sfx(-2)", 230: "r=sfx(4)", 235: "r=sfx(8)", 240: "r=sfx(3)", 245: "r=sfx(5)", 250: "r=sfx(6)", 270: "r=sfx(11)", 290: "r=sfx(-1)", 300: "music(0)", 310: "r=sfx(8,0)", 330: "r=sfx(-1,0)", 340: "r=sfx(8,1)", 350: "r=sfx(-1)", 360: "poke(0x3100,3)", 420: "poke(0x3200+68*3+65,1)", 440: "music(0,0,1)", 450: "music(2)", 455: "music(2)",
  460: "r=sfx(6)", 461: "r=sfx(6)", 462: "r=sfx(7)", 463: "r=sfx(6,3)", 480: "music(-1)", 482: "r=sfx(4) music(1)", 520: "music(64)", 530: "music(1.5)", 540: "music(3,0,15)", 550: "r=sfx(8)", 560: "music(-1)", 570: "r=sfx(8)", 575: "r=sfx(4)", 580: "r=sfx(3)", 585: "r=sfx(0)", 590: "r=sfx(6)", 600: "r=sfx(1)", 620: "r=sfx(4.7,1.2)", 640: "r=sfx(-1,-1)", 650: "r=sfx(8,-1,31)", 700: "r=sfx(8,-1,-5)", 760: "r=sfx()", 770: "music()", 800: "r=sfx(-3)"}
-if __name__ == "__main__":
+# a sound that the music plays too: sfx() takes that channel away from it until the next music()
+CARTS["taken"] = {10: "music(0)", 30: "r=sfx(0)", 40: "r=sfx(8)", 50: "r=sfx(4)", 55: "r=sfx(5)", 60: "r=sfx(3)", 250: "sfx(-1) music(0,0,3)", 280: "r=sfx(0)", 290: "r=sfx(8)", 300: "r=sfx(4)", 305: "r=sfx(5)", 310: "r=sfx(3)",
+ 500: "sfx(-1) music(0)", 520: "sfx(0,3)", 525: "sfx(1,3)", 600: "music(4)", 620: "r=sfx(5)", 710: "r=sfx(9)", 760: "sfx(-1) music(0)", 780: "sfx(0,-2)", 860: "sfx(2,3)", 950: "music(0)", 970: "sfx(8,0)", 975: "r=sfx(0)", 1100: "music(-1)", 1110: "r=sfx(8)"}
+# all channels busy with sounds that are equally fast
+CARTS["ties"] = {5: "r=sfx(0)", 6: "r=sfx(1)", 7: "r=sfx(11)", 8: "r=sfx(6)", 9: "r=sfx(8)", 10: "r=sfx(10)", 60: "sfx(-1)", 65: "r=sfx(8)", 66: "r=sfx(9)", 67: "r=sfx(10)", 68: "r=sfx(0)", 69: "r=sfx(1)", 70: "r=sfx(11)", 71: "r=sfx(4)", 72: "r=sfx(5)",
+ 120: "sfx(-1) music(10,0,5)", 125: "r=sfx(11)", 126: "r=sfx(6)", 127: "r=sfx(10)", 128: "r=sfx(9)", 129: "r=sfx(8)"}
+def write(folder):
     for name, does in CARTS.items():
         code = "do_={}\n" + "\n".join(f"do_[{f}]=function() {a} end" for f, a in does.items())
         code += "\nf=0\nfunction _update60()\nr=\"\"\nlocal s=\"\"\nfor i=46,57 do s..=tostr(stat(i))..\" \" end\nfor i=16,26 do s..=tostr(stat(i))..\" \" end s..=stat(108)..\" \"..stat(109)\nif do_[f] then do_[f]() end\nprinth(\"f\"..f..\" \"..s..\" r\"..tostr(r)) f+=1\nif f==" + str(max(does) + 120) + " then printh(\"done\") _update60=function() end end\nend"
-        open(os.path.join(sys.argv[1], name + ".p8"), "w").write("pico-8 cartridge // http://www.pico-8.com\nversion 42\n__lua__\n" + code + "\n__sfx__\n" + "\n".join(S) + "\n__music__\n" + "\n".join(M) + "\n")
+        open(os.path.join(folder, name + ".p8"), "w").write("pico-8 cartridge // http://www.pico-8.com\nversion 42\n__lua__\n" + code + "\n__sfx__\n" + "\n".join(S) + "\n__music__\n" + "\n".join(M) + "\n")
+if __name__ == "__main__": write(sys.argv[1])

@@ -3,7 +3,7 @@
 // recordings REF_PREFIX_0.wav ... that PICO-8 exported. PICO-8 starts a sound wherever the
 // last one left the wave, so that place is looked for first. OURS=prefix: writes our samples. HEARD=1: also how different they sound, in decibels: the
 // mean difference of 24 bands of pitch, moment by moment while there is sound ("now") and over the whole sound ("overall"), and in brackets
-// that between two runs of ours that only differ in their random numbers.
+// the most between runs of ours that only differ in their random numbers.
 #include "cart.h"
 #include "sound.h"
 #include <algorithm>
@@ -20,7 +20,7 @@
 using namespace yap8c;
 
 static std::string slurp(const std::string &p) { std::ifstream f(p, std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
-static constexpr int LEAD = 30; // silence before an exported sound
+static int LEAD = 30; // silence before an exported sound: 30 samples on a handheld and 2 in the Linux machine, where all else is the same
 static std::vector<uint8_t> ram(0x10000);
 
 static auto s = std::make_unique<Sound>(), was = std::make_unique<Sound>(); // was: when the last sound had ended
@@ -84,6 +84,12 @@ int main(int argc, char **argv)
     std::memcpy(ram.data(), cart.rom, sizeof cart.rom);
     int good = 0, all = 0;
     was->reset();
+    for (int n = 0; n < 64; ++n) { // the first one that isn't silent tells. Later ones may begin with the end of the one before.
+        const std::string w = slurp(std::string(argv[2]) + "_" + std::to_string(n) + ".wav");
+        size_t i = 44;
+        while (i < w.size() && !w[i]) ++i;
+        if (i < w.size()) { if (i < 44 + 2 * 30) LEAD = 2; break; }
+    }
     for (int n = 0; n < 64; ++n) {
         if (only >= 0 && n > only) break;
         const std::string w = slurp(std::string(argv[2]) + "_" + std::to_string(n) + ".wav");
@@ -139,12 +145,17 @@ int main(int argc, char **argv)
             std::vector<int> v2;
             const Sound end = *s;
             const uint32_t k = a, k2 = b;
-            Sound keep = *was; *was = before;
-            for (auto &c : was->channels[0].voices) c.wave.random ^= 0x55aa1234;
-            render(n, ran_on ? a0 : k, ran_on ? b0 : k2, ticks, v2);
-            *was = keep; *s = end;
+            const Sound keep = *was;
             const auto [now, all_] = heard(theirs, ours_);
-            const auto [now2, all2] = heard(bands(v2, 0), ours_);
+            double now2 = 0, all2 = 0;
+            for (uint32_t other : {0x55aa1234u, 1u, 0x7fffffffu, 0x0f0f1111u}) { // some come out one of two ways
+                *was = before;
+                for (auto &c : was->channels[0].voices) c.wave.random ^= other;
+                render(n, ran_on ? a0 : k, ran_on ? b0 : k2, ticks, v2);
+                const auto [x, y] = heard(bands(v2, 0), ours_);
+                now2 = std::max(now2, x); all2 = std::max(all2, y);
+            }
+            *was = keep; *s = end;
             std::printf("   %2d heard: now %.1f (%.1f), overall %.1f (%.1f)\n", n, now, now2, all_, all2);
         }
         if (n == only) for (int t = 0; t < ticks; ++t) { // error and loudness of each bad tick

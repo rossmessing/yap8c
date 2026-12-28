@@ -20,3 +20,4 @@ for n in ref:
         for y in range(y0, y1 + 1):
             print(f"{y:3} " + ref[n][y][x0:x1+1].replace("0", ".") + "  " + our[n][y][x0:x1+1].replace("0", "."))
 print(f"{len(ref) - bad} of {len(ref)} scenes identical")
+sys.exit(bad > 0 or not ref)
