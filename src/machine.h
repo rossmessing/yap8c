@@ -66,7 +66,13 @@ struct Core {
     uint8_t shown[0x2000];          // the last presented screen
     uint8_t shown_regs[0x80];       // and the registers that affect its look
     TextState text;                 // what print() was doing when it paused
+#ifdef YAP8C_GUARD                      // check_fuzz.sh looks if anything was written around the cart's memory
+    uint8_t before[YAP8C_GUARD];
+#endif
     alignas(16) uint8_t ram[RAM_SIZE];
+#ifdef YAP8C_GUARD
+    uint8_t behind[YAP8C_GUARD];
+#endif
 };
 
 class Machine {
@@ -144,6 +150,7 @@ private:
     void store_soon();
     void store_before(const char *block);
     std::map<std::string, Kept> m_kept;     // what the disk has, as far as we know
+    Kept m_spare;                           // for names beyond the most we keep
     uint32_t m_since = 0, m_next = 0;       // ticks: when the first unwritten change was seen, and when writing is allowed
     bool m_unwritten = false;
     Cart m_cart;

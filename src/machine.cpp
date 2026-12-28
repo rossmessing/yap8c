@@ -191,10 +191,12 @@ bool Machine::load(const std::string &source)
 static bool drop_nested_comments(std::string &code)
 {
     bool found = false;
-    for (size_t at = 0; (at = code.find("--[[", at)) != std::string::npos; ) {
+    int open = 0; // ones without an end. Each means a look at all the rest, so a few are enough
+    for (size_t at = 0; open < 20 && (at = code.find("--[[", at)) != std::string::npos; ) {
         size_t p = at + 4;
         bool nested = false;
-        for (int depth = 1; depth && p + 1 < code.size(); ) {
+        int depth = 1;
+        while (depth && p + 1 < code.size()) {
             if (code.compare(p, 2, "[[") == 0) { ++depth; nested = true; p += 2; }
             else if (code.compare(p, 2, "]]") == 0) { --depth; p += 2; }
             else ++p;
@@ -203,6 +205,7 @@ static bool drop_nested_comments(std::string &code)
                 found = true;
             }
         }
+        open += depth > 0;
         at += 4;
     }
     return found;
@@ -295,6 +298,11 @@ Machine::Kept &Machine::kept(const std::string &name)
 {
     const auto at = m_kept.find(name);
     if (at != m_kept.end()) return at->second;
+    if (m_kept.size() >= 200) { // no game has that many. One that makes up names in a loop would fill the disk with files
+        m_spare = Kept();
+        m_spare.found = Found::FAILED;
+        return m_spare;
+    }
     Kept &k = m_kept[name];
     k.found = find_saved(name, k.bytes);
     return k;

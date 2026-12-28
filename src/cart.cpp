@@ -6,7 +6,8 @@
 #include "lodepng.h"
 #include <algorithm>
 #include <cstring>
-#include <map>
+#include <utility>
+#include <vector>
 
 namespace yap8c {
 
@@ -95,19 +96,18 @@ static void from_rom(const uint8_t *rom, Cart &out)
 
 static std::string from_utf8(const std::string &s)
 {
-    static const std::map<std::string, char> table = [] {
-        std::map<std::string, char> t;
-        for (int i = 0; i < 256; ++i) if (UTF8[i][0]) t[UTF8[i]] = char(i);
+    static const auto table = [] { // by first byte, the longest first
+        std::vector<std::vector<std::pair<std::string, char>>> t(256);
+        for (int i = 0; i < 256; ++i) if (UTF8[i][0]) t[uint8_t(UTF8[i][0])].emplace_back(UTF8[i], char(i));
+        for (auto &v : t) std::stable_sort(v.begin(), v.end(), [](const auto &a, const auto &b) { return a.first.size() > b.first.size(); });
         return t;
     }();
     std::string out;
     for (size_t i = 0; i < s.size(); ) {
         if (!(s[i] & 0x80)) { out += s[i++]; continue; }
-        size_t n = std::min<size_t>(10, s.size() - i);
-        for (; n; --n) {
-            auto it = table.find(s.substr(i, n));
-            if (it != table.end()) { out += it->second; break; }
-        }
+        size_t n = 0;
+        for (const auto &one : table[uint8_t(s[i])])
+            if (!s.compare(i, one.first.size(), one.first)) { n = one.first.size(); out += one.second; break; }
         if (!n && !s.compare(i, 3, "\xef\xb8\x8f")) n = 3; // a stray "show as emoji" mark
         if (!n) out += s[i], n = 1;
         i += n;

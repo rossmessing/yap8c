@@ -406,7 +406,7 @@ static int s_printh(lua_State *L)
     size_t n;
     const char *s = shown_as(L, 1, tmp, n);
     std::string &out = machine_of(L)->output;
-    if (out.size() > 1 << 24) out.clear();
+    if (out.size() > 1 << 20) return 0; // more than anyone reads in a frame
     for (size_t i = 0; i < n && s[i]; ++i) { // up to a zero, and spelled as in .p8 files
         const uint8_t ch = uint8_t(s[i]);
         if (UTF8[ch][0] && ch != 9 && ch != 10 && ch != 13) out += UTF8[ch]; else out += s[i];

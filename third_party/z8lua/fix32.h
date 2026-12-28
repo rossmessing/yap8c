@@ -26,8 +26,11 @@ struct fix32
 
     // Convert from/to double
     inline fix32(double d)
-      : m_bits(int32_t(int64_t(d * 65536.0)))
-    {}
+    {
+        // yap8c: what doesn't fit becomes the nearest number that does, as in PICO-8. By itself that depends on the processor.
+        d *= 65536.0;
+        m_bits = int32_t(d >= 9223372036854775807.0 ? INT64_MAX : d <= -9223372036854775808.0 ? INT64_MIN : d == d ? int64_t(d) : 0);
+    }
 
     inline operator double() const
     {

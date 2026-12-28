@@ -222,6 +222,7 @@ static void follow_play()
     s_play = Play();
     s_play.seed = s_machine->seed;
     s_play.cart = s_machine->core().name;
+    s_play.cart.erase(0, s_play.cart.find_last_of("/\\") + 1); // carts can be in a folder below the first one's
     s_play.saves = s_known;
     s_play_path.clear();
     s_play_written = 0;

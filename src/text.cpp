@@ -19,6 +19,10 @@ struct Printer : TextState {
     Draw &d;
     const uint8_t *p, *end;
     Sound *sound;
+    // print() can't be interrupted, and codes that repeat others can keep it busy for hours. After far more than a frame's
+    // worth, the rest is left out. Counted in letters, about.
+    static constexpr int ENOUGH = 4 << 20;
+    int work = 0;
 
     Printer(const TextState &t, Draw &draw, const char *s, size_t n, Sound *out)
         : TextState(t), d(draw), p(reinterpret_cast<const uint8_t *>(s) + t.at), end(reinterpret_cast<const uint8_t *>(s) + n), sound(out) {}
@@ -50,6 +54,7 @@ struct Printer : TextState {
         std::memmove(d.screen, d.screen + by * 64, size_t(128 - by) * 64);
         std::memset(d.screen + (128 - by) * 64, 0, size_t(by) * 64);
         cost += 0x20000; // however far
+        work += 0x20000 >> 8; // so that the cost stays below 1 << 31
     }
 
     void glyph(const uint8_t *bits, int w, int h, int gw, int gh, bool pad, int dy)
@@ -76,6 +81,7 @@ struct Printer : TextState {
             return (on(i, j) && !gap(px - i * sx, py - j * sy)) != st.invert;
         };
         auto each = [&](auto &&f) {
+            work += w * sx * high * sy / 64;
             for (int py = from * sy; py < high * sy; ++py) for (int px = from * sx; px < w * sx; ++px) f(px, py, ink(px, py));
         };
         if (st.solid) each([&](int px, int py, bool letter) { if (!letter || hollow) patterned(bx + px, by + py, bg); });
@@ -199,6 +205,7 @@ struct Printer : TextState {
             const int v = value(next());
             for (int j = d.y0; j < d.y1; ++j) for (int i = d.x0; i < d.x1; ++i) d.raw(i, j, v & 15);
             cost += 2048; // as cls()
+            work += 256;
             x = y = 0;
             break;
         }
@@ -257,13 +264,14 @@ struct Printer : TextState {
         if (!n) { next(); cost += 2; return; }
         if (p == end) { while (--n && ending) newline(); return; }
         if (*from < 16) cost -= 2 * (n - 1); // a repeated code is read once
-        while (n--) { p = from; step(); }
+        while (n-- && work < ENOUGH) { p = from; step(); }
     }
 
     void step()
     {
         const uint8_t *const start = p;
         const uint8_t c = *p++;
+        ++work;
         switch (c) {
         case 0: ending = false; p = end; cost -= 2; return;
         case 1: repeat(); return; // counts its own bytes
@@ -301,7 +309,14 @@ struct Printer : TextState {
         cost += 2 * int(p - start);
     }
 
-    void run() { while (p < end && !wait) { step(); far = std::max(far, x); top = std::max(top, y); } }
+    void run()
+    {
+        while (p < end && !wait) {
+            step();
+            far = std::max(far, x); top = std::max(top, y);
+            if (work >= ENOUGH) p = end;
+        }
+    }
 };
 } // namespace
 

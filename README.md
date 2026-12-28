@@ -98,7 +98,8 @@ are online, the options of the host count for both, and the keyboard doesn't rea
 ## Known limits
 
 - States only load on machines with the same pointer size, byte order and heap layout.
-- State files are trusted. A deliberately corrupted file could crash the core.
+- State files are trusted, and so is the other player online, who sends one. Only load states from, and play online with, people
+  you trust. Carts are not trusted, and are kept away from your files.
 - Carts can only read files in their own folder and the folders below it, up to 4 MB each.
 - Noise is random, so it matches PICO-8 in loudness and character, not sample by sample.
 - Sounds that are not the same sample by sample, such as slides, sound the same or nearly so: at most 1.5 dB off

@@ -99,7 +99,7 @@ README tells what players notice of this.
 
 ## How we know that it is right
 
-There are five questions, each with its own tools.
+There are six questions, each with its own tools.
 
 | Question | Asked with | Answers | Checked by |
 | --- | --- | --- | --- |
@@ -108,6 +108,10 @@ There are five questions, each with its own tools.
 | Does it sound the same? | Carts that export their sounds (`sound_carts.py`), or call `sfx()` and `music()` as games do (`live_carts.py`) | Samples; `stat()` at every frame | `check_sound.sh` |
 | Do whole games play the same? | Recordings of plays, or made-up presses (`replay.py`) | A number for every new picture | `replay.py --again` |
 | Do two devices stay together? | Two processes (`twin.cpp`), two RetroArches (`netplay.py`) | None needed: both have to agree | `check_twins.sh` |
+| Can a cart do harm? | Carts made to (`tests/hostile.cpp`), and made-up or damaged ones (`fuzz.cpp`) with the compiler's memory checks | None needed: no crash, no frame that takes seconds | `check_fuzz.sh` |
+
+`check_fuzz.sh SEED SECONDS` looks further than the usual run. It notices writes around a cart's memory and anything the compiler's
+checks see, but not a read that goes a little too far within the machine's block.
 
 Then there is what PICO-8 can't tell us, in `tests/`, run by `ctest`:
 
@@ -219,7 +223,7 @@ Each file starts with what it does and how to call it. The programs marked * are
   `replay`* (a recording), `check_carts.sh` (a whole folder)
 - **Compare with PICO-8**: `check*.sh`, `check_pace.py`, `ask.sh`, `ask_sound.sh`, `replay.py`, `fuzz.py`, `calibrate.py`, `sfx`*,
   `sound_carts.py`, `live_carts.py`, `live_compare.py`, `probe.sh`, `same_order.sh`, `compare_draw.py`, `timing_check.p8`
-- **Compare with ourselves**: `same_as.sh`, `twin`* and `check_twins.sh`, `netplay.py`, `hash`* (other computers), `spread`* (the option for slow devices)
+- **Compare with ourselves**: `same_as.sh`, `twin`* and `check_twins.sh`, `netplay.py`, `fuzz`* and `check_fuzz.sh`, `hash`* (other computers), `spread`* (the option for slow devices)
 - **Compare cores**: `cores`* (any PICO-8 core), `watch`* and `frames`* (their pictures), `seeded.py` and `cpu_carts.py` (carts that go
   the same way everywhere), `tally.py`
 - **Look at pictures**: `film.py`, `pairs.py`, `pairs.sh`

@@ -51,12 +51,30 @@ int main(int argc, char **argv)
         CHECK(m->core().ram[0x4300] != down); // goes on
     }
 
+    // Numbers that don't fit are the same on every processor.
+    CHECK(play("poke4(0x4300,99999999999999999999,tonum(\"-99999999999999999999\"),1)")->core().ram[0x4300] == 0xff);
+    CHECK(play("poke4(0x4300,99999999999999999999,tonum(\"-99999999999999999999\"),1)")->core().ram[0x4304] == 0);
+
     // A list with every whole number in it.
     play("x={} for i=1,32767 do add(x,1) end for i=1,32767 do add(x,1) end for i=1,20000 do add(x,1) end while true do end", 60);
 
     // The cycle count neither runs backwards nor wraps.
     play("while true do ord(\"a\",1,-32768) end");
     play("s=\"\" for i=1,16 do s..=\"\\n\" end for i=1,12 do s..=s end print(s) while true do end");
+    // Text that repeats something slow, more output than anyone reads, comments that never end, and names without end.
+    play("poke(0x5600,255,255,255) poke(0x5f58,0x81) s=\"\" for i=1,16 do s..=\"\\^w\\^t\\^#\\*zx\" end for i=1,8 do s..=s end print(s)", 9);
+    CHECK(play("s=\"aaaaaaaaaaaaaaaa\" for i=1,16 do s..=s end function _update() for i=1,1000 do printh(s) end end", 9)->output.size() < 4 << 20);
+    std::string comments = "x=\n";
+    for (int i = 0; i < 100000; ++i) comments += "--[[";
+    CHECK(!play(comments)->error.empty());
+    {
+        auto m = std::make_unique<Machine>();
+        int files = 0;
+        m->keep_saved = [&](const std::string &, const uint8_t *) { ++files; return true; };
+        CHECK(m->load("for i=1,2000 do cartdata(\"n\"..i) end"));
+        for (int i = 0; i < 60; ++i) m->tick();
+        CHECK(files > 9 && files <= 200);
+    }
     CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(30));
 
     // flip() and stop() in a coroutine are for the whole cart, as in PICO-8 0.2.7.

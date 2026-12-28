@@ -71,7 +71,7 @@ add_executable(yap8c_host tests/host.cpp)
 target_link_libraries(yap8c_host ${CMAKE_DL_LIBS})
 add_executable(yap8c_cores tools/cores.cpp) # runs any PICO-8 core, for comparing them
 target_link_libraries(yap8c_cores ${CMAKE_DL_LIBS})
-foreach(tool spread ticktime hash frames twin) # see docs/development.md
+foreach(tool spread ticktime hash frames twin fuzz) # see docs/development.md
   add_executable(yap8c_${tool} tools/${tool}.cpp)
   target_link_libraries(yap8c_${tool} yap8c)
 endforeach()

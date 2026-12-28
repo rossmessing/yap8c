@@ -251,6 +251,8 @@ sub('lpico8lib.c', [
 ("uint32_t bits = strtol(s, NULL, 10);", "uint32_t bits = uint32_t(strtoll(s, NULL, 10));  // long is 32 bits on some systems"),
 ])
 sub('fix32.h', [
+('      : m_bits(int32_t(int64_t(d * 65536.0)))\n    {}\n',
+ "    {\n        // yap8c: what doesn't fit becomes the nearest number that does, as in PICO-8. By itself that depends on the processor.\n        d *= 65536.0;\n        m_bits = int32_t(d >= 9223372036854775807.0 ? INT64_MAX : d <= -9223372036854775808.0 ? INT64_MIN : d == d ? int64_t(d) : 0);\n    }\n"),
 ("(uint32_t(x.bits()) >> (32 - y)));", "(uint32_t(x.bits()) >> (-y & 0x1f)));"),
 ("(x.bits() << (32 - y)));", "(x.bits() << (-y & 0x1f)));"),
 ])
