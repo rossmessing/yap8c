@@ -810,7 +810,7 @@ static void dothecall (lua_State *L, void *ud) {
 static void GCTM (lua_State *L, int propagateerrors) {
   global_State *g = G(L);
   const TValue *tm;
-  TValue v;
+  TValue v = *luaO_nilobject;
   setgcovalue(L, &v, udata2finalize(g));
   tm = luaT_gettmbyobj(L, &v, TM_GC);
   if (tm != NULL && ttisfunction(tm)) {  /* is there a finalizer? */

@@ -391,7 +391,7 @@ static const luaL_Reg api[] = {
 };
 
 const void *const api_hidden[] = {
-    reinterpret_cast<const void *>(co_continue), reinterpret_cast<const void *>(all_next),
+    reinterpret_cast<const void *>(co_continue), reinterpret_cast<const void *>(all_next), reinterpret_cast<const void *>(all_none),
     reinterpret_cast<const void *>(api_step), reinterpret_cast<const void *>(api_due),
     reinterpret_cast<const void *>(print_continue),
     reinterpret_cast<const void *>(yap8c_basecont[0]), reinterpret_cast<const void *>(yap8c_basecont[1]),

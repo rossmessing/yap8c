@@ -527,7 +527,7 @@ void luaH_setint (lua_State *L, Table *t, int key, TValue *value) {
   if (p != luaO_nilobject)
     cell = cast(TValue *, p);
   else {
-    TValue k;
+    TValue k = *luaO_nilobject;
     setnvalue(&k, cast_num(key));
     cell = luaH_newkey(L, t, &k);
   }

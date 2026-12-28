@@ -60,6 +60,7 @@ static std::string s_saves;  // the folder, with a slash
 static bool s_complained;
 static bool s_copy;          // RetroArch's second instance, which only plays ahead: it never writes
 static bool s_guest;         // the numbers came from someone else's game, in netplay
+static int s_online;         // not 0 while playing online: frames until we think that it's over. RetroArch asks for a state at each frame
 
 static std::string save_path(const std::string &name)
 {
@@ -137,13 +138,15 @@ static bool keep_saved(const std::string &name, const uint8_t *bytes)
 // replace the guest's own, and stay the host's after leaving. So nothing is written until a restart.
 static void look_for_host(bool ours, bool state)
 {
+    int context = 0;
+    const bool online = state && s_env(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) && context == RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY;
+    if (online) s_online = 60;
     if (s_guest) return;
     bool guest;
     unsigned player = 0;
-    int context = 0;
     if (s_env(RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX, &player)) guest = player != 0;
     // Older versions of RetroArch don't say who is the host, so there neither side saves.
-    else guest = state && s_env(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) && context == RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY;
+    else guest = online;
     if (!guest) return;
     if (ours) s_machine->store_now(); // until here
     s_guest = true;
@@ -177,6 +180,7 @@ static void set_up_saves(const std::string &folder, const std::string &file)
     const bool ours = base.substr(slash == std::string::npos ? 0 : slash + 1) == "yap8c";
     s_saves = base + (ours ? "/" : "/yap8c/");
     s_complained = s_copy = s_guest = false;
+    s_online = 0;
     const std::string srm = base + "/" + file.substr(0, file.find_last_of('.')) + ".srm";
     s_machine->find_saved = [srm](const std::string &name, uint8_t *bytes) {
         const Machine::Found found = find_saved(name, bytes);
@@ -273,7 +277,6 @@ static void read_options()
     v = {"yap8c_buttons", nullptr};
     s_swap = s_env(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value && !std::strncmp(v.value, "O on B", 6);
     name_buttons();
-    if (s_machine) { s_machine->set_boost(s_boost); s_machine->set_spread(s_spread); }
 }
 
 extern "C" {
@@ -417,9 +420,7 @@ void retro_reset()
     if (!s_machine) return;
     if (s_guest) s_machine->forget_saves();
     s_machine->load(*s_cart);
-    s_guest = false;
-    s_machine->set_boost(s_boost);
-    s_machine->set_spread(s_spread);
+    if (!s_online) s_guest = false; // the host's reset reaches the guest too
 }
 
 void retro_run()
@@ -428,8 +429,14 @@ void retro_run()
     Core &c = s_machine->core();
     bool changed = false;
     if (s_env(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &changed) && changed) read_options();
-    if (c.boost != s_boost) s_machine->set_boost(s_boost); // a loaded state may carry another speed
-    s_machine->set_spread(s_spread);
+    // Both players' games have to go the same way, so online the options are those in the state, which are the host's.
+    if (s_online) --s_online;
+    s_machine->own_clock = !s_online;
+    if (!s_online) {
+        if (c.boost != s_boost) s_machine->set_boost(s_boost); // a loaded state may carry another speed
+        s_machine->set_spread(s_spread);
+        c.swapped = s_swap;
+    }
 
     int shown = 0;
     if (s_env(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &shown) && shown & 8) s_copy = true; // only the second instance never has sound
@@ -438,7 +445,7 @@ void retro_run()
     s_poll();
     // PICO-8's button order
     const unsigned order[7] = {RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT, RETRO_DEVICE_ID_JOYPAD_UP,
-        RETRO_DEVICE_ID_JOYPAD_DOWN, unsigned(s_swap ? RETRO_DEVICE_ID_JOYPAD_B : RETRO_DEVICE_ID_JOYPAD_A), unsigned(s_swap ? RETRO_DEVICE_ID_JOYPAD_A : RETRO_DEVICE_ID_JOYPAD_B), RETRO_DEVICE_ID_JOYPAD_START};
+        RETRO_DEVICE_ID_JOYPAD_DOWN, unsigned(c.swapped ? RETRO_DEVICE_ID_JOYPAD_B : RETRO_DEVICE_ID_JOYPAD_A), unsigned(c.swapped ? RETRO_DEVICE_ID_JOYPAD_A : RETRO_DEVICE_ID_JOYPAD_B), RETRO_DEVICE_ID_JOYPAD_START};
     for (int p = 0; p < 8; ++p) {
         uint8_t bits = 0;
         const int mask = s_masks ? s_input(p, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_MASK) : 0;
@@ -446,7 +453,8 @@ void retro_run()
             if (s_masks ? mask >> order[b] & 1 : s_input(p, RETRO_DEVICE_JOYPAD, 0, order[b])) bits |= 1 << b;
         s_machine->press(p, bits);
     }
-    std::memcpy(c.keys, s_keys, sizeof c.keys);
+    if (s_online) { std::memset(c.keys, 0, sizeof c.keys); s_typed_count = 0; } // the other player wouldn't get them
+    else std::memcpy(c.keys, s_keys, sizeof c.keys);
     for (size_t i = 0; i < s_typed_count; ++i) s_machine->type(uint8_t(s_typed[i]));
     s_typed_count = 0;
     auto mouse = [](unsigned id) { return s_input(0, RETRO_DEVICE_MOUSE, 0, id); };
@@ -484,7 +492,7 @@ bool retro_serialize(void *out, size_t size)
 {
     if (!s_machine) return false;
     look_for_host(true, true);
-    const size_t n = s_machine->save(out, size);
+    const size_t n = s_machine->save(out, size, s_online > 0);
     if (!n) return false;
     std::memset(static_cast<char *>(out) + n, 0, size - n);
     return true;

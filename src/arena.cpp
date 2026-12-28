@@ -21,6 +21,20 @@ static int size_class(size_t n, size_t &rounded)
     return 32 + (shift - 7) * 4 + int(top) - 5;
 }
 
+// Objects have gaps, and strings end anywhere. Where an address was before, half of it could be left there, and be different
+// for each player online. Larger pieces are arrays without gaps, or strings.
+static void *clean(void *p, size_t n)
+{
+    if (!p) return p;
+    if (n <= 512) std::memset(p, 0, n);
+    else std::memset(static_cast<char *>(p) + n - n / 4, 0, n / 4); // a string ends in the last quarter, or else has a smaller piece
+    return p;
+}
+
+// The first 8 bytes of a free piece: where the next one is. All 8, for the same reason.
+static void link(void *piece, uint32_t next) { const uint64_t all = next; std::memcpy(piece, &all, sizeof all); }
+static uint32_t linked(const void *piece) { uint64_t all; std::memcpy(&all, piece, sizeof all); return uint32_t(all); }
+
 void Arena::init(size_t header, size_t size)
 {
     high = uint32_t((header + 15) & ~size_t(15));
@@ -36,18 +50,18 @@ void *Arena::alloc(size_t n)
     const int c = size_class(n, rounded);
     if (free[c]) {
         char *p = base() + free[c];
-        std::memcpy(&free[c], p, sizeof(uint32_t));
-        return p;
+        free[c] = linked(p);
+        return clean(p, rounded);
     }
     if (rounded <= limit - high) {
         char *p = base() + high;
         high += uint32_t(rounded);
         return p;
     }
-    if (void *p = reuse(c, rounded)) return p;
+    if (void *p = reuse(c, rounded)) return clean(p, rounded);
     tidy();
     if (rounded <= limit - high) return alloc(n);
-    return reuse(c, rounded); // when this fails too, Lua collects and tries again
+    return clean(reuse(c, rounded), rounded); // when this fails too, Lua collects and tries again
 }
 
 struct Run { uint32_t next, size; };
@@ -56,7 +70,7 @@ struct Run { uint32_t next, size; };
 void *Arena::reuse(int c, size_t size)
 {
     auto keep = [&](uint32_t at, size_t left) { // 16 to 512 bytes
-        std::memcpy(base() + at, &free[left / 16 - 1], sizeof(uint32_t));
+        link(base() + at, free[left / 16 - 1]);
         free[left / 16 - 1] = at;
     };
     uint32_t before = 0;
@@ -78,7 +92,7 @@ void *Arena::reuse(int c, size_t size)
     for (int k = c + 1; k < 32; ++k) {
         const uint32_t at = free[k];
         if (!at) continue;
-        std::memcpy(&free[k], base() + at, sizeof(uint32_t));
+        free[k] = linked(base() + at);
         keep(uint32_t(at + size), size_t(k + 1) * 16 - size);
         return base() + at;
     }
@@ -93,7 +107,7 @@ void Arena::tidy()
     for (int c = 0; c < int(CLASSES); ++c) {
         const size_t size = c < 32 ? size_t(c + 1) * 16 : size_t((c - 32) % 4 + 5) << ((c - 32) / 4 + 7);
         for (uint32_t at = free[c]; at; at = next) {
-            std::memcpy(&next, base() + at, sizeof(next));
+            next = linked(base() + at);
             std::memset(is_free + at / 16, 1, size / 16);
         }
         free[c] = 0;
@@ -105,7 +119,9 @@ void Arena::tidy()
         at = r.next;
     }
     runs = 0;
+    const uint32_t was = high;
     while (is_free[high / 16 - 1]) high -= 16; // nothing before the first piece is ever free
+    std::memset(base() + high, 0, was - high); // so that what is up there never differs after loading a state
     uint32_t last = 0;
     for (uint32_t i = 0, end = high / 16; i < end;) {
         if (!is_free[i]) { ++i; continue; }
@@ -113,7 +129,7 @@ void Arena::tidy()
         while (i < end && is_free[i]) ++i;
         const uint32_t at = from * 16, size = (i - from) * 16;
         if (size <= 512) {
-            std::memcpy(base() + at, &free[size / 16 - 1], sizeof(uint32_t));
+            link(base() + at, free[size / 16 - 1]);
             free[size / 16 - 1] = at;
             continue;
         }
@@ -128,7 +144,7 @@ void Arena::release(void *p, size_t n)
 {
     size_t rounded;
     const int c = size_class(n, rounded);
-    std::memcpy(p, &free[c], sizeof(uint32_t));
+    link(p, free[c]);
     free[c] = uint32_t(static_cast<char *>(p) - base());
 }
 

@@ -630,8 +630,8 @@ static int s_stat(lua_State *L)
     const uint32_t budget = machine_of(L)->budget();
     if ((n >= 16 && n <= 26) || (n >= 46 && n <= 56)) { lua_pushinteger(L, c.sound.stat(ram(), n)); return 1; }
     if (n >= 80 && n <= 95) {
-        const std::time_t now = std::time(nullptr);
-        const std::tm *t = n < 90 ? std::gmtime(&now) : std::localtime(&now);
+        const std::time_t now = std::time_t(core().clock + (n < 90 ? 0 : core().zone));
+        const std::tm *t = std::gmtime(&now);
         const int v[6] = {t->tm_year + 1900, t->tm_mon + 1, t->tm_mday, t->tm_hour, t->tm_min, t->tm_sec};
         lua_pushinteger(L, n % 10 < 6 ? v[n % 10] : 0);
         return 1;

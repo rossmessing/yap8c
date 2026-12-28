@@ -101,7 +101,7 @@ typedef union Value Value;
 ** an actual value plus a tag with its type.
 */
 
-#define TValuefields	Value value_; int tt_
+#define TValuefields	Value value_; ptrdiff_t tt_	/* yap8c: an int would leave half of what was there */
 
 typedef struct lua_TValue TValue;
 
@@ -185,7 +185,7 @@ typedef struct lua_TValue TValue;
 #define settt_(o,t)	((o)->tt_=(t))
 
 #define setnvalue(obj,x) \
-  { TValue *io=(obj); num_(io)=(x); settt_(io, LUA_TNUMBER); }
+  { TValue *io=(obj); val_(io).w=(unsigned int)lua_Number(x).bits(); settt_(io, LUA_TNUMBER); }  /* yap8c */
 
 #define setnilvalue(obj) settt_(obj, LUA_TNIL)
 
@@ -196,7 +196,7 @@ typedef struct lua_TValue TValue;
   { TValue *io=(obj); val_(io).p=(x); settt_(io, LUA_TLIGHTUSERDATA); }
 
 #define setbvalue(obj,x) \
-  { TValue *io=(obj); val_(io).b=(x); settt_(io, LUA_TBOOLEAN); }
+  { TValue *io=(obj); val_(io).w=(unsigned int)(x); settt_(io, LUA_TBOOLEAN); }  /* yap8c */
 
 #define setgcovalue(L,obj,x) \
   { TValue *io=(obj); GCObject *i_g=(x); \
@@ -389,6 +389,7 @@ union Value {
   GCObject *gc;    /* collectable objects */
   void *p;         /* light userdata */
   int b;           /* booleans */
+  size_t w;        /* yap8c: all of it */
   lua_CFunction f; /* light C functions */
   numfield         /* numbers */
 };

@@ -272,7 +272,7 @@ LUA_API int lua_iscfunction (lua_State *L, int idx) {
 
 
 LUA_API int lua_isnumber (lua_State *L, int idx) {
-  TValue n;
+  TValue n = *luaO_nilobject;
   const TValue *o = index2addr(L, idx);
   return tonumber(o, &n);
 }
@@ -341,7 +341,7 @@ LUA_API int lua_compare (lua_State *L, int index1, int index2, int op) {
 
 
 LUA_API lua_Number lua_tonumberx (lua_State *L, int idx, int *isnum) {
-  TValue n;
+  TValue n = *luaO_nilobject;
   const TValue *o = index2addr(L, idx);
   if (tonumber(o, &n)) {
     if (isnum) *isnum = 1;
@@ -355,7 +355,7 @@ LUA_API lua_Number lua_tonumberx (lua_State *L, int idx, int *isnum) {
 
 
 LUA_API lua_Integer lua_tointegerx (lua_State *L, int idx, int *isnum) {
-  TValue n;
+  TValue n = *luaO_nilobject;
   const TValue *o = index2addr(L, idx);
   if (tonumber(o, &n)) {
     lua_Integer res;
@@ -372,7 +372,7 @@ LUA_API lua_Integer lua_tointegerx (lua_State *L, int idx, int *isnum) {
 
 
 LUA_API lua_Unsigned lua_tounsignedx (lua_State *L, int idx, int *isnum) {
-  TValue n;
+  TValue n = *luaO_nilobject;
   const TValue *o = index2addr(L, idx);
   if (tonumber(o, &n)) {
     lua_Unsigned res;
@@ -667,7 +667,7 @@ LUA_API void lua_rawgeti (lua_State *L, int idx, int n) {
 
 LUA_API void lua_rawgetp (lua_State *L, int idx, const void *p) {
   StkId t;
-  TValue k;
+  TValue k = *luaO_nilobject;
   lua_lock(L);
   t = index2addr(L, idx);
   api_check(L, ttistable(t), "table expected");
@@ -804,7 +804,7 @@ LUA_API void lua_rawseti (lua_State *L, int idx, int n) {
 
 LUA_API void lua_rawsetp (lua_State *L, int idx, const void *p) {
   StkId t;
-  TValue k;
+  TValue k = *luaO_nilobject;
   lua_lock(L);
   api_checknelems(L, 1);
   t = index2addr(L, idx);

@@ -90,6 +90,11 @@ the game.
 
 Save states may stop loading after an update of yap8c. Rely on the game's own saves for the long term.
 
+## Two players online
+
+RetroArch's netplay works, also between different kinds of devices. Both need the same version of yap8c and the same cart. While you
+are online, the options of the host count for both, and the keyboard doesn't reach the game.
+
 ## Known limits
 
 - States only load on machines with the same pointer size, byte order and heap layout.
@@ -102,6 +107,7 @@ Save states may stop loading after an update of yap8c. Rely on the game's own sa
   (Scroll Lock by default) passes them all to the cart.
 - RetroArch may open `.p8.png` files as pictures. Turn off Settings > User Interface >
   "Use Built-In Image Viewer" (`builtin_imageviewer_enable = "false"`; muOS already does).
+- Games whose save states outgrow 2 MB, such as Drogue, can't be joined online.
 - `cstore` changes last only until the game is closed.
 - Carts that download others while running (`load("#id")`) show which cart is missing.
 - Circle and oval CPU costs are fitted, mostly within a few percent of PICO-8's.

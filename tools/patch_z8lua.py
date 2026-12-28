@@ -275,3 +275,18 @@ sub('lpico8lib.c', [('case LUA_TBOOLEAN: ret = lua_toboolean(l, 1) ? 1 : 0; brea
 
 # ---- constants, as PICO-8 0.2.7 stores them ----
 sub('lcode.c', [('    lua_Number n = nvalue(idx);\n    lua_number2int(k, n);\n    if (luaV_rawequalobj(&f->k[k], v))\n      return k;\n', '    k = 0;  /* yap8c: PICO-8 only ever finds the first one again, and what comes after 256 is slower */\n    if (luaV_rawequalobj(&f->k[k], v))\n      return k;\n'), ('(op != OP_UNM && op != OP_BNOT && op != OP_LEN) ?', '(op != OP_UNM && op != OP_LEN) ?'), ('      if (isnumeral(e))  /* bnot constant? */\n        e->u.nval = luai_numbnot(NULL, e->u.nval);  /* fold it */\n      else {\n        luaK_exp2anyreg(fs, e);\n        codearith(fs, OP_BNOT, e, &e2, line);\n      }\n', '      luaK_exp2anyreg(fs, e);  /* yap8c: not folded, and stores a zero, as PICO-8 */\n      codearith(fs, OP_BNOT, e, &e2, line);\n')])
+
+# ---- values made on the C stack: a number fills half of one, and the rest, whatever was there, would end up in save states ----
+import re
+for name in ('lapi.c', 'lcode.c', 'ldebug.c', 'lgc.c', 'lstate.c', 'ltable.c', 'lvm.c'):
+    p = d / name
+    p.write_text(re.sub(r'^( +)TValue (\w+)(?:, (\w+))?;', lambda m: m[1] + 'TValue ' + ', '.join(f'{v} = *luaO_nilobject' for v in m.groups()[1:] if v) + ';', p.read_text(), flags=re.M))
+
+# Numbers and booleans fill all of a value, too. What was left of an address there could look like a different address, to number()
+# in machine.cpp, and it differs between two players.
+sub('lobject.h', [
+("  { TValue *io=(obj); num_(io)=(x); settt_(io, LUA_TNUMBER); }", "  { TValue *io=(obj); val_(io).w=(unsigned int)lua_Number(x).bits(); settt_(io, LUA_TNUMBER); }  /* yap8c */"),
+("  { TValue *io=(obj); val_(io).b=(x); settt_(io, LUA_TBOOLEAN); }", "  { TValue *io=(obj); val_(io).w=(unsigned int)(x); settt_(io, LUA_TBOOLEAN); }  /* yap8c */"),
+("  int b;           /* booleans */\n", "  int b;           /* booleans */\n  size_t w;        /* yap8c: all of it */\n"),
+])
+sub('lobject.h', [("#define TValuefields	Value value_; int tt_\n", '#define TValuefields\tValue value_; ptrdiff_t tt_\t/* yap8c: an int would leave half of what was there */\n')])

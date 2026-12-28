@@ -316,7 +316,7 @@ static int addk (FuncState *fs, TValue *key, TValue *v) {
 
 
 int luaK_stringK (FuncState *fs, TString *s) {
-  TValue o;
+  TValue o = *luaO_nilobject;
   setsvalue(fs->ls->L, &o, s);
   return addk(fs, &o, &o);
 }
@@ -325,7 +325,7 @@ int luaK_stringK (FuncState *fs, TString *s) {
 int luaK_numberK (FuncState *fs, lua_Number r) {
   int n;
   lua_State *L = fs->ls->L;
-  TValue o;
+  TValue o = *luaO_nilobject;
   setnvalue(&o, r);
   if (r == 0 || luai_numisnan(NULL, r)) {  /* handle -0 and NaN */
     /* use raw representation as key to avoid numeric problems */
@@ -340,14 +340,14 @@ int luaK_numberK (FuncState *fs, lua_Number r) {
 
 
 static int boolK (FuncState *fs, int b) {
-  TValue o;
+  TValue o = *luaO_nilobject;
   setbvalue(&o, b);
   return addk(fs, &o, &o);
 }
 
 
 static int nilK (FuncState *fs) {
-  TValue k, v;
+  TValue k = *luaO_nilobject, v = *luaO_nilobject;
   setnilvalue(&v);
   /* cannot use nil as key; instead use table itself to represent nil */
   sethvalue(fs->ls->L, &k, fs->h);

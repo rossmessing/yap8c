@@ -108,7 +108,7 @@ void luaV_gettable (lua_State *L, const TValue *t, TValue *key, StkId val) {
   if (ttisstring(t)) {
     const char *s = svalue(t);
     size_t ls = tsvalue(t)->len;
-    TValue n;  /* yap8c: s["2"] works, and s.x is nil */
+    TValue n = *luaO_nilobject;  /* yap8c: s["2"] works, and s.x is nil */
     const TValue *num = luaV_tonumber(key, &n);
     if (num == NULL) { setnilvalue(val); return; }
     int k = cast_int(nvalue(num));
@@ -393,7 +393,7 @@ void luaV_objlen (lua_State *L, StkId ra, const TValue *rb) {
 
 void luaV_arith (lua_State *L, StkId ra, const TValue *rb,
                  const TValue *rc, TMS op) {
-  TValue tempb, tempc;
+  TValue tempb = *luaO_nilobject, tempc = *luaO_nilobject;
   const TValue *b, *c;
   if ((b = luaV_tonumber(rb, &tempb)) != NULL &&
       (c = luaV_tonumber(rc, &tempc)) != NULL) {

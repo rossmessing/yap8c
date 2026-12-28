@@ -69,6 +69,22 @@ Loading into the same block is a copy back, which rewind and run-ahead do every 
 - States may come from another machine or a damaged file. `restore()` refuses what it can tell. Lengths and indexes read
   from the block must not be used outside of it.
 
+### Two players online
+
+RetroArch's netplay runs the game on both sides, sends only the buttons, and goes back a few frames when the other player's come
+late. Every 600 frames it compares a checksum of both states. When they differ it sends all of it again, and presses get lost. So
+the states have to be **the same byte by byte**, also between a phone and a PC:
+
+- The block asks for the same address everywhere (`HOME`). States for netplay have numbers where pointers to code would be
+  (`Machine::number`). Loading such a state at another address works too, through `relocate()`.
+- Nothing may leave a part of an old address behind. That's why numbers and types in Lua fill 8 bytes, why the arena clears small
+  pieces, and why what is above `arena.high` is always zero.
+- What differs between two devices comes from the state while they are online: options, clock, time zone, the seed of the next
+  cart. The keyboard is ignored. See `s_online` in `libretro.cpp`.
+
+`tools/check_twins.sh` makes sure of the first two for every cart, with `vm` or `intel` also between different systems.
+`tools/netplay.py` lets two real RetroArches play together, with delays, on a Mac.
+
 ### Lua
 
 `third_party/z8lua` is Sam Hocevar's z8lua, compiled as C++, with our changes: cycle costs (`yap8c_cost.h`), stopping at any
@@ -83,7 +99,7 @@ README tells what players notice of this.
 
 ## How we know that it is right
 
-There are four questions, each with its own tools.
+There are five questions, each with its own tools.
 
 | Question | Asked with | Answers | Checked by |
 | --- | --- | --- | --- |
@@ -91,16 +107,17 @@ There are four questions, each with its own tools.
 | Does it take as long? | Carts that time things with `stat(1)` (`calibrate.py`), and all kinds of slow main loops | Cycles; how long each picture stays | `check_costs.sh`, `check_pace.py`, the `timing` and `start` tests |
 | Does it sound the same? | Carts that export their sounds (`sound_carts.py`), or call `sfx()` and `music()` as games do (`live_carts.py`) | Samples; `stat()` at every frame | `check_sound.sh` |
 | Do whole games play the same? | Recordings of plays, or made-up presses (`replay.py`) | A number for every new picture | `replay.py --again` |
+| Do two devices stay together? | Two processes (`twin.cpp`), two RetroArches (`netplay.py`) | None needed: both have to agree | `check_twins.sh` |
 
 Then there is what PICO-8 can't tell us, in `tests/`, run by `ctest`:
 
 | Test | What it makes sure of |
 | --- | --- |
-| `state`, `process` | A state goes on in the same way, also in another process |
+| `state`, `process` | A state goes on in the same way, also in another process, and stays the same byte by byte |
 | `record` | A recorded play goes the same way again, with states loaded in between |
 | `hostile` | Carts, files and states that try to crash or freeze the core can't |
 | `arena` | Memory pieces never overlap, and are used again |
-| `keys`, `saves` | RetroArch's side, played by a small stand-in: keyboard, restart, files of saves, netplay guests |
+| `keys`, `saves` | RetroArch's side, played by a small stand-in: keyboard, restart, files of saves, online play |
 | `num` | Arithmetic |
 | `held`, `start`, `timing` | Buttons that stay down; the start; pacing. The expected answers are PICO-8's |
 
@@ -166,6 +183,7 @@ with a cart in `tests/ref`. Then change it, and run `tools/check.sh`.
 
 **Change code without changing what it does.** `tools/same_as.sh` plays every recording with the last commit and with your
 version, and compares every picture. It also notices changes that `replay.py --again` lets pass because PICO-8 differs there.
+Carts that use tables as keys, such as POOM, go through them in the order of their addresses. They change when `Core` gets larger.
 
 **Add something to the machine's state.** Put it into `Core`, set it in `boot()`, raise the revision in `layout()`. If it holds
 pointers, teach `relocate()`. Then run the `state`, `process` and `record` tests.
@@ -201,7 +219,7 @@ Each file starts with what it does and how to call it. The programs marked * are
   `replay`* (a recording), `check_carts.sh` (a whole folder)
 - **Compare with PICO-8**: `check*.sh`, `check_pace.py`, `ask.sh`, `ask_sound.sh`, `replay.py`, `fuzz.py`, `calibrate.py`, `sfx`*,
   `sound_carts.py`, `live_carts.py`, `live_compare.py`, `probe.sh`, `same_order.sh`, `compare_draw.py`, `timing_check.p8`
-- **Compare with ourselves**: `same_as.sh`, `hash`* (other computers), `spread`* (the option for slow devices)
+- **Compare with ourselves**: `same_as.sh`, `twin`* and `check_twins.sh`, `netplay.py`, `hash`* (other computers), `spread`* (the option for slow devices)
 - **Compare cores**: `cores`* (any PICO-8 core), `watch`* and `frames`* (their pictures), `seeded.py` and `cpu_carts.py` (carts that go
   the same way everywhere), `tally.py`
 - **Look at pictures**: `film.py`, `pairs.py`, `pairs.sh`

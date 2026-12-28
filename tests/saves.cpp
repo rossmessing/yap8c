@@ -4,13 +4,16 @@
 #include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
+#include <map>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
 static std::string dir, saves, told;
 static unsigned player;
+static std::map<std::string, std::string> options;
 static bool index_known = true;   // does this RetroArch say who is the host
 static int context, shown = 3;
+static unsigned held = 99;        // this button of everyone
 static int failed;
 #define CHECK(x) ((x) ? void() : (++failed, void(std::printf("line %d: %s\n", __LINE__, #x))))
 static bool env(unsigned cmd, void *data)
@@ -20,6 +23,13 @@ static bool env(unsigned cmd, void *data)
     if (cmd == (82 | RETRO_ENVIRONMENT_EXPERIMENTAL)) { *static_cast<unsigned *>(data) = player; return index_known; }
     if (cmd == (72 | RETRO_ENVIRONMENT_EXPERIMENTAL)) { *static_cast<int *>(data) = context; return true; }
     if (cmd == RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE) { *static_cast<int *>(data) = shown; return true; }
+    if (cmd == RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE) { *static_cast<bool *>(data) = true; return true; }
+    if (cmd == RETRO_ENVIRONMENT_GET_VARIABLE) {
+        retro_variable *v = static_cast<retro_variable *>(data);
+        const auto at = options.find(v->key);
+        v->value = at == options.end() ? nullptr : at->second.c_str();
+        return v->value;
+    }
     return cmd == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT;
 }
 static std::string slurp(const std::string &path)
@@ -47,7 +57,7 @@ int main(int argc, char **argv)
     retro_set_environment(env);
     retro_set_video_refresh([](const void *, unsigned, unsigned, size_t) {});
     retro_set_input_poll([] {});
-    retro_set_input_state([](unsigned, unsigned, unsigned, unsigned) -> int16_t { return 0; });
+    retro_set_input_state([](unsigned, unsigned device, unsigned, unsigned id) -> int16_t { return device == RETRO_DEVICE_JOYPAD && id == held; });
     retro_set_audio_sample_batch([](const int16_t *, size_t n) { return n; });
     retro_init();
     dir = std::string(argv[2]) + "/saves_test." + std::to_string(getpid());
@@ -263,7 +273,7 @@ int main(int argc, char **argv)
         two_retro_set_environment(env);
         two_retro_set_video_refresh([](const void *, unsigned, unsigned, size_t) {});
         two_retro_set_input_poll([] {});
-        two_retro_set_input_state([](unsigned, unsigned, unsigned, unsigned) -> int16_t { return 0; });
+        two_retro_set_input_state([](unsigned, unsigned device, unsigned, unsigned id) -> int16_t { return device == RETRO_DEVICE_JOYPAD && id == held; });
         two_retro_set_audio_sample_batch([](const int16_t *, size_t n) { return n; });
         two_retro_init();
         const std::string code = "t=0 function _update60() t+=1 if t==5 then poke(0x4300,cartdata(\"ahead\") and 1 or 2) dset(0,1) end if (t==150) dset(0,9) end";
@@ -318,6 +328,38 @@ int main(int argc, char **argv)
         CHECK(slurp(file("net")).substr(0, 4) == "0032");
     }
     index_known = true;
+
+    // Two players online: the options and the clock are the host's, so that both games stay the same byte by byte.
+    {
+        const char *code = "a={} function _update() for i=1,3000 do a[i%50]={i} end poke(0x4300,stat(1)*9,btn()) srand(stat(95)) poke4(0x4304,rnd()) end";
+        auto online = [&](int n) { while (n--) { state(); retro_run(); } };
+        open("online", code);
+        context = 3;
+        online(100);
+        held = RETRO_DEVICE_ID_JOYPAD_B;
+        const std::string from = state();
+        online(150);
+        const std::string to = state();
+        retro_unload_game();
+        context = 0;
+        options = {{"yap8c_cpu", "4x"}, {"yap8c_spread", "On"}, {"yap8c_buttons", "O on B, X on A"}};
+        open("online", code);
+        run(77);
+        usleep(1100000);
+        player = 1; context = 3;
+        CHECK(retro_unserialize(from.data(), from.size()));
+        online(150);
+        CHECK(peek(0x4301) == 32); // not swapped
+        const std::string got = state();
+        if (got.compare(16, 8, to, 16, 8)) std::puts("(another address: states not compared)");
+        else CHECK(got == to);
+        player = 0; context = 0;
+        run(100);
+        CHECK(peek(0x4301) == 16); // their own options again
+        retro_unload_game();
+        options.clear();
+        held = 99;
+    }
 
     // RetroArch can have made a folder for this core already, or name none.
     saves = dir + "/yap8c/";

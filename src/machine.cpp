@@ -11,11 +11,21 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <algorithm>
 #include <map>
 #include <memory>
 #include <new>
+#include <utility>
 #include <vector>
+#ifdef _WIN32
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <malloc.h>
+#else
+#include <sys/mman.h>
+#endif
 
 namespace yap8c {
 
@@ -56,23 +66,32 @@ struct Header {
 static uint32_t layout()
 {
     // The first number is a revision: raise it when saved tables or fields change their meaning.
-    const uint32_t sizes[] = {16, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
+    const uint32_t sizes[] = {17, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
                               sizeof(TValue), sizeof(Node), sizeof(Proto), sizeof(CallInfo), OP_EXTRAARG,
                               // sizes alone can stay the same when a field is added
-                              offsetof(Core, ticks), offsetof(Core, looped), offsetof(Core, saving), offsetof(Core, held), offsetof(Core, mouse_x), offsetof(Core, name),
+                              offsetof(Core, ticks), offsetof(Core, looped), offsetof(Core, saving), offsetof(Core, held), offsetof(Core, clock), offsetof(Core, mouse_x), offsetof(Core, name),
                               offsetof(Core, sound), offsetof(Core, heard), offsetof(Core, rom), offsetof(Core, shown), offsetof(Core, ram)};
     uint32_t h = 2166136261u;
     for (uint32_t v : sizes) h = (h ^ v) * 16777619u;
     return h;
 }
 
+// Where the block goes if that place is free: then what points into it is the same number in every process, and two
+// players' states are too. 24 GB is far from what systems use by themselves. Any other place works as well.
+static void *const HOME = reinterpret_cast<void *>(sizeof(void *) == 8 ? uintptr_t(0x600000000ull) : 0);
+
 static Core *new_block()
 {
-#ifdef _WIN32
-    void *p = _aligned_malloc(BLOCK, BLOCK);
-#else
     void *p = nullptr;
-    if (posix_memalign(&p, BLOCK, BLOCK)) p = nullptr;
+#ifdef _WIN32
+    if (HOME) p = VirtualAlloc(HOME, BLOCK, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!p && (p = _aligned_malloc(BLOCK, BLOCK))) std::memset(p, 0, BLOCK);
+#else
+    if (HOME) {
+        p = mmap(HOME, BLOCK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (p != HOME) { if (p != MAP_FAILED) munmap(p, BLOCK); p = nullptr; }
+    }
+    if (!p) { if (posix_memalign(&p, BLOCK, BLOCK)) p = nullptr; else std::memset(p, 0, BLOCK); }
 #endif
     if (!p) throw std::bad_alloc();
     return static_cast<Core *>(p);
@@ -81,9 +100,9 @@ static Core *new_block()
 static void free_block(void *p)
 {
 #ifdef _WIN32
-    _aligned_free(p);
+    if (p == HOME) VirtualFree(p, 0, MEM_RELEASE); else _aligned_free(p);
 #else
-    std::free(p);
+    if (p == HOME) munmap(p, BLOCK); else std::free(p);
 #endif
 }
 
@@ -102,7 +121,7 @@ Machine::~Machine() { free_block(m_core); }
 
 void Machine::boot()
 {
-    std::memset(static_cast<void *>(m_core), 0, sizeof(Core));
+    std::memset(static_cast<void *>(m_core), 0, std::max<size_t>(sizeof(Core), m_core->arena.high)); // all above is zero
     m_core->arena.init(sizeof(Core), BLOCK);
     m_core->fps = 30;
     m_core->boost = m_core->steps = 1;
@@ -131,6 +150,33 @@ void Machine::boot()
     for (lua_pushnil(L); lua_next(L, -2); lua_pop(L, 1))
         if (lua_CFunction f = lua_tocfunction(L, -1)) m_static.push_back(reinterpret_cast<const void *>(f));
     lua_pop(L, 1);
+    m_numbers.clear();
+    for (size_t i = 0; i < m_static.size(); ++i) m_numbers.push_back({uint64_t(uintptr_t(m_static[i])), i});
+    std::sort(m_numbers.begin(), m_numbers.end());
+}
+
+// For two players online: code and constants are somewhere else in each process, so pointers to them become numbers. The rest is
+// the same by itself, as long as nothing leaves half of an old address behind: see clean() in arena.cpp, and TValuefields in Lua.
+static constexpr uint64_t NUMBERED = 0x5afec0de00000000ull;
+
+void Machine::number(char *block, size_t used, bool back) const
+{
+    const uint64_t low = m_numbers.front().first, span = m_numbers.back().first - low;
+    for (char *p = block + ((sizeof(Core) + 7) & ~size_t(7)), *end = block + used - 7; p < end; p += 8) {
+        uint64_t v;
+        std::memcpy(&v, p, 8);
+        if (back) {
+            if (v - NUMBERED >= m_static.size()) continue;
+            v = uintptr_t(m_static[size_t(v - NUMBERED)]);
+        }
+        else {
+            if (v - low > span) continue;
+            const auto at = std::lower_bound(m_numbers.begin(), m_numbers.end(), std::pair<uint64_t, size_t>(v, 0));
+            if (at->first != v) continue;
+            v = NUMBERED + at->second;
+        }
+        std::memcpy(p, &v, 8);
+    }
 }
 
 bool Machine::load(const std::string &source)
@@ -165,7 +211,9 @@ static bool drop_nested_comments(std::string &code)
 bool Machine::load(const Cart &cart, const std::string &param, const std::string &crumb)
 {
     Core &c = *m_core;
-    const uint32_t boost = c.boost, spread = c.spread;
+    const uint32_t boost = c.boost, spread = c.spread, swapped = c.swapped, next = c.seed;
+    const int64_t clock = c.clock;
+    const int32_t zone = c.zone;
     uint8_t input[8];
     std::memcpy(input, c.input, 8);
     if (&cart != &m_cart) m_cart = cart;
@@ -180,12 +228,17 @@ bool Machine::load(const Cart &cart, const std::string &param, const std::string
     std::copy(left.begin(), left.end(), reinterpret_cast<uint8_t *>(c.left));
     c.boost = boost;
     c.spread = spread;
+    c.swapped = swapped;
+    c.clock = clock;
+    c.zone = zone;
     std::memcpy(c.input, input, 8);
     c.menu_was = input[0]; // still down is not a new press
     std::memset(c.stale, 0xff, 8);
     std::memcpy(c.rom, cart.rom, Cart::DATA);
     std::memcpy(c.ram, cart.rom, Cart::DATA);
+    if (!own_clock && next) seed = next; // two players online go on from the same one
     if (seed) seed_random(c, seed = seed * 1664525u + 1013904223u);
+    c.seed = seed;
     std::snprintf(c.name, sizeof(c.name), "%s", cart.name.c_str());
     std::snprintf(c.param, sizeof(c.param), "%s", param.c_str());
     std::snprintf(c.crumb, sizeof(c.crumb), "%s", crumb.c_str());
@@ -439,9 +492,21 @@ void Machine::change_cart()
     else fail("this game needs another cart: " + next + ". put it in the same folder.");
 }
 
+static void read_clock(Core &c)
+{
+    const std::time_t now = std::time(nullptr);
+    if (c.clock == int64_t(now)) return;
+    c.clock = int64_t(now);
+    std::tm utc = *std::gmtime(&now);
+    utc.tm_isdst = -1; // unknown, so that both sides of the difference are in the same season
+    c.zone = int32_t(now - std::mktime(&utc));
+}
+
 void Machine::tick()
 {
     ++m_core->ticks;
+    if (own_clock) read_clock(*m_core);
+    else if (m_core->ticks % 60 == 0) ++m_core->clock;
     run();
     listen();
     store_soon();
@@ -685,7 +750,7 @@ size_t Machine::state_size() const
 
 size_t Machine::state_size_max() { return BLOCK + 65536; }
 
-size_t Machine::save(void *out, size_t capacity) const
+size_t Machine::save(void *out, size_t capacity, bool numbered) const
 {
     const size_t total = state_size(), statics = m_static.size() * sizeof(void *);
     if (capacity < total) return 0;
@@ -695,6 +760,10 @@ size_t Machine::save(void *out, size_t capacity) const
     std::memcpy(p, &h, sizeof(h));
     std::memcpy(p + sizeof(h), m_static.data(), statics);
     std::memcpy(p + sizeof(h) + statics, m_core, h.used);
+    if (numbered && m_numbers.front().first >> 32) { // or else addresses can't be told from numbers in the cart
+        number(p + sizeof(h) + statics, h.used, false);
+        for (uint64_t i = 0; i < h.statics; ++i) { const uint64_t v = NUMBERED + i; std::memcpy(p + sizeof(h) + 8 * i, &v, 8); }
+    }
     return total;
 }
 
@@ -736,9 +805,18 @@ bool Machine::restore(const void *in, size_t size)
     for (size_t i = 0; i < waiting; ++i) if (!good(offsetof(Core, left) + i * sizeof *m_core->left)) return false;
 
     // Same block, same code: rewind, run-ahead and netplay all land here.
-    if (h.address == reinterpret_cast<uintptr_t>(m_core) && !std::memcmp(p, m_static.data(), statics)) {
+    const uint32_t high = m_core->arena.high;
+    auto take = [&](const void *from) {
         store_before(block);
-        std::memcpy(static_cast<void *>(m_core), block, h.used);
+        std::memcpy(static_cast<void *>(m_core), from, h.used);
+        if (high > h.used) std::memset(reinterpret_cast<char *>(m_core) + h.used, 0, high - h.used);
+    };
+    uint64_t first = 0;
+    std::memcpy(&first, p, std::min(statics, sizeof first));
+    const bool numbered = sizeof(void *) == 8 && first == NUMBERED;
+    if (h.address == reinterpret_cast<uintptr_t>(m_core) && (numbered || !std::memcmp(p, m_static.data(), statics))) {
+        take(block);
+        if (numbered) number(reinterpret_cast<char *>(m_core), h.used, true);
         return true;
     }
 
@@ -749,7 +827,7 @@ bool Machine::restore(const void *in, size_t size)
     const bool ok = copy->arena.high == h.used &&
         relocate(copy, reinterpret_cast<const char *>(uintptr_t(h.address)),
                  reinterpret_cast<const char *>(m_core), old.data(), m_static.data(), old.size());
-    if (ok) { store_before(block); std::memcpy(static_cast<void *>(m_core), copy, h.used); }
+    if (ok) take(copy);
     free_block(copy);
     return ok;
 }

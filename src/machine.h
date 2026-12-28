@@ -31,6 +31,7 @@ struct Core {
     uint32_t load;        // cycles used by the last presented frame
     uint32_t boost;       // 1 is real speed. More gives slow carts extra CPU.
     uint32_t spread;      // 1: do a frame's work bit by bit, for slow devices
+    uint32_t swapped;     // 1: O on RetroPad B and X on A. Here because two players online have to agree
     uint32_t used, paid;  // host frames worked for this frame, and how many its budget covers
     uint32_t steps;       // updates in this frame: 2 when the last one ran over
     uint32_t looped, since; // has the frame loop drawn yet; where the first frame's work is counted from
@@ -38,6 +39,9 @@ struct Core {
     uint32_t mark;        // cycle count when the latest update began
     uint32_t loop_start;  // what PICO-8 charges once, between the cart's own code and its first update
     uint32_t time60;      // cart time, in 60ths of a second
+    int64_t clock;        // the real time, in seconds since 1970
+    int32_t zone;         // seconds to add for the local time
+    uint32_t seed;        // what the random numbers of the next cart are made from
     uint32_t request;     // what the cart asked the machine to do
     uint32_t saving;      // cartdata() was called, with this name
     char save_name[65];
@@ -77,11 +81,13 @@ public:
     bool load(const std::string &lua_source); // code only
     bool load(const Cart &cart, const std::string &param = "", const std::string &crumb = "");
     void set_spread(bool on) { m_core->spread = on; }
+    bool own_clock = true; // false: the clock goes on from where it stands in the block, for two players online
     void tick();                              // one 60 Hz host frame, then see video() and core().heard
 
     size_t state_size() const;                // bytes save() needs right now
     static size_t state_size_max();
-    size_t save(void *out, size_t capacity) const; // bytes written, 0 on failure
+    // Bytes written, 0 on failure. "Numbered" states are the same, byte by byte, in every process that went the same way.
+    size_t save(void *out, size_t capacity, bool numbered = false) const;
     bool restore(const void *in, size_t size);     // leaves the machine alone on failure
     static bool other_version(const void *state, size_t size); // whether that is why
 
@@ -142,7 +148,9 @@ private:
     bool m_unwritten = false;
     Cart m_cart;
     Core *m_core;
+    void number(char *block, size_t used, bool back) const;
     std::vector<const void *> m_static; // code and constants the heap points at
+    std::vector<std::pair<uint64_t, size_t>> m_numbers; // the same, sorted, with their places
 };
 
 } // namespace yap8c
