@@ -461,7 +461,6 @@ void retro_run()
     }
 
     s_machine->tick();
-    for (char &ch : s_machine->output) if (!ch) ch = ' '; // or the log would end there
     if (!s_machine->output.empty()) { say(RETRO_LOG_INFO, s_machine->output.c_str()); s_machine->output.clear(); }
     if (!s_machine->error.empty()) { say(RETRO_LOG_ERROR, s_machine->error.c_str()); s_machine->error.clear(); }
     s_machine->video(s_screen, 128);

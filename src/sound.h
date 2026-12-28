@@ -42,6 +42,7 @@ struct Sound {
         Track sfx, music;
         Voice voices[2];        // for sfx, which is heard first, and for music, which goes on unheard meanwhile
         uint8_t heard, half;
+        uint8_t lost;           // to the cart's own sounds: the music stays away until it starts again
         int16_t rest[TICK / 2 + 1]; // for half speed: what the next tick will repeat
         int32_t damp[2];
         uint32_t echo_at;

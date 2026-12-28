@@ -49,7 +49,7 @@ struct Printer : TextState {
         by = std::min(by, 128);
         std::memmove(d.screen, d.screen + by * 64, size_t(128 - by) * 64);
         std::memset(d.screen + (128 - by) * 64, 0, size_t(by) * 64);
-        cost += 8572 * by;
+        cost += 0x20000; // however far
     }
 
     void glyph(const uint8_t *bits, int w, int h, int gw, int gh, bool pad, int dy)

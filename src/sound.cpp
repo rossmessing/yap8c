@@ -380,7 +380,7 @@ void Sound::start_pattern(const uint8_t *ram, int n)
     }
     pattern = n;
     for (int i = 0; i < 4; ++i) {
-        if (p[i] & 64) channels[i].music.sfx = -1;
+        if (p[i] & 64 || channels[i].lost) channels[i].music.sfx = -1;
         else { start(channels[i].music, p[i] & 63, 0, -1); channels[i].music.full = 1; }
     }
 }
@@ -415,7 +415,7 @@ void Sound::music(const uint8_t *ram, int n, int fade_ms, int reserve)
         else { pattern = -1; mask = 0; for (Channel &c : channels) c.music.sfx = -1; }
         return;
     }
-    for (Channel &c : channels) c.voices[1].wave.at = c.voices[1].wave.at2 = 0;
+    for (Channel &c : channels) c.lost = c.voices[1].wave.at = c.voices[1].wave.at2 = 0;
     played = 0; mask = reserve & 15;
     fade = step ? 0 : FULL; fade_step = step;
     start_pattern(ram, n & 63);
@@ -427,7 +427,11 @@ int Sound::sfx(const uint8_t *ram, int n, int channel, int offset, int length)
 {
     if (n > 63 || channel > 3) return -1;
     if (n < -2) n = 0;
-    if (n >= 0 && channel != -2) for (Channel &c : channels) if (c.sfx.sfx == n) c.sfx.sfx = -1; // one of each at a time
+    if (n >= 0) for (int i = 0; i < 4; ++i) { // one of each at a time, and the music is the one that gives way
+        Channel &c = channels[i];
+        if (channel != -2 && c.sfx.sfx == n) c.sfx.sfx = -1;
+        if (pattern >= 0 && c.music.sfx == n) { c.music.sfx = -1; c.lost = 1; mask &= ~(1u << i); }
+    }
     if (n < 0 || channel == -2) {
         for (int i = 0; i < 4; ++i) {
             if (channel >= 0 && i != channel) continue;
@@ -457,7 +461,7 @@ int Sound::stat(const uint8_t *ram, int n) const
     if (n >= 16 && n < 26) n += 30; // the old numbers for the same things
     if (n == 26) { // but this one follows the first sound of the music
         for (const Channel &c : channels) if (pattern >= 0 && c.music.sfx >= 0) return int(c.music.note) * Sfx(ram, c.music.sfx).speed() + c.music.sub;
-        return -1;
+        return pattern < 0 ? -1 : 0;
     }
     if (n >= 46 && n <= 53) {
         const Channel &c = channels[(n - 46) & 3];
@@ -467,7 +471,9 @@ int Sound::stat(const uint8_t *ram, int n) const
     switch (n) {
     case 54: return pattern;
     case 55: return pattern < 0 ? -1 : played;
-    case 56: return pattern < 0 ? -1 : int(pattern_ticks);
+    case 56:
+        for (const Channel &c : channels) if (pattern >= 0 && c.music.sfx >= 0) return int(pattern_ticks);
+        return pattern < 0 ? -1 : 0; // all its channels went to the cart's own sounds
     case 57: return pattern >= 0;
     }
     return -1;
