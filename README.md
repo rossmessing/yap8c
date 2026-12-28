@@ -86,7 +86,7 @@ against overwriting saves only covers `.srm` files, which yap8c doesn't use.
 
 A save file that is damaged is renamed to `NAME.p8d.txt.damaged`, and the game goes on with what could
 be read. Guests in netplay play with the host's saves, so nothing is saved for them until they restart
-the game.
+the game. RetroArch 1.22 and older don't tell yap8c who is the host, so there the host's progress isn't saved either.
 
 Save states may stop loading after an update of yap8c. Rely on the game's own saves for the long term.
 
