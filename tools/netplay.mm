@@ -10,9 +10,9 @@
 extern "C" RETRO_API void retro_run(void)
 {
     real_run();
-    const Core &c = s_machine->core();
+    const auto &c = s_machine->core();
     uint32_t h = 2166136261u, b = 0;
-    for (size_t i = 0; i < sizeof c.ram; ++i) h = (h ^ c.ram[i]) * 16777619u;
+    for (size_t i = 0; i < RAM_SIZE; ++i) h = (h ^ c.ram[i]) * 16777619u;
     for (int16_t x : c.heard) h = (h ^ uint32_t(x)) * 16777619u;
     for (int p = 0; p < 2; ++p) b |= uint32_t(c.input[p]) << 8 * p;
     char line[64];

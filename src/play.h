@@ -24,7 +24,7 @@ struct Play {
     std::vector<Press> presses;
     std::vector<Check> checks;
 
-    static uint32_t picture(const Core &c)
+    template<typename C> static uint32_t picture(const C &c) // a Core, or what Box shows of one
     {
         uint32_t h = 2166136261u;
         for (int i = 0; i < 0x2000; ++i) h = (h ^ c.ram[0x6000 + i]) * 16777619u;
@@ -32,7 +32,7 @@ struct Play {
     }
 
     // Rewind, run-ahead and loaded states turn the clock back; what came after is then played anew.
-    void see(const Core &c, const uint8_t *buttons)
+    template<typename C> void see(const C &c, const uint8_t *buttons)
     {
         const uint32_t now = c.time60;
         while (!presses.empty() && presses.back().time >= now) presses.pop_back();

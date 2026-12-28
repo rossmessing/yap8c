@@ -27,9 +27,9 @@ jobs:
       - uses: actions/checkout@v4
       - if: matrix.flags == '-m32'
         run: sudo apt-get update && sudo apt-get install -y g++-multilib
-      - run: cmake -S . -B build -DCMAKE_CXX_FLAGS="${{ matrix.flags }}" && cmake --build build -j4
+      - run: cmake -S . -B build -DCMAKE_CXX_FLAGS="${{ matrix.flags }}" -DCMAKE_C_FLAGS="${{ matrix.flags }}" && cmake --build build -j4
       - run: ctest --test-dir build --output-on-failure
-      - run: make -j4 platform=unix CXX="g++ ${{ matrix.flags }}"
+      - run: make -j4 platform=unix CXX="g++ ${{ matrix.flags }}" CC="gcc ${{ matrix.flags }}"
       - uses: actions/upload-artifact@v4
         with: {name: "${{ matrix.name }}", path: yap8c_libretro.so, if-no-files-found: error}
 
@@ -55,7 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-i686
-      - run: make -j4 platform=win32 CXX=i686-w64-mingw32-g++
+      - run: make -j4 platform=win32 CXX=i686-w64-mingw32-g++ CC=i686-w64-mingw32-gcc
       - run: file yap8c_libretro.dll | grep PE32 && i686-w64-mingw32-objdump -p yap8c_libretro.dll | grep retro_run
       - uses: actions/upload-artifact@v4
         with: {name: windows-i686, path: yap8c_libretro.dll, if-no-files-found: error}

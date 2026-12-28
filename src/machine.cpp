@@ -23,7 +23,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <malloc.h>
-#else
+#elif !defined __wasm__
 #include <sys/mman.h>
 #endif
 
@@ -80,10 +80,22 @@ static uint32_t layout()
 // players' states are too. 24 GB is far from what systems use by themselves. Any other place works as well.
 static void *const HOME = reinterpret_cast<void *>(sizeof(void *) == 8 ? uintptr_t(0x600000000ull) : 0);
 
+[[noreturn]] static void no_memory()
+{
+#ifdef __wasm__
+    std::abort();
+#else
+    throw std::bad_alloc();
+#endif
+}
+
 static Core *new_block()
 {
     void *p = nullptr;
-#ifdef _WIN32
+#ifdef __wasm__ // in the box (src/box) there is only one, always in the same place
+    alignas(BLOCK) static char only[BLOCK];
+    p = only;
+#elif defined _WIN32
     if (HOME) p = VirtualAlloc(HOME, BLOCK, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     if (!p && (p = _aligned_malloc(BLOCK, BLOCK))) std::memset(p, 0, BLOCK);
 #else
@@ -93,13 +105,15 @@ static Core *new_block()
     }
     if (!p) { if (posix_memalign(&p, BLOCK, BLOCK)) p = nullptr; else std::memset(p, 0, BLOCK); }
 #endif
-    if (!p) throw std::bad_alloc();
+    if (!p) no_memory();
     return static_cast<Core *>(p);
 }
 
 static void free_block(void *p)
 {
-#ifdef _WIN32
+#ifdef __wasm__
+    (void)p;
+#elif defined _WIN32
     if (p == HOME) VirtualFree(p, 0, MEM_RELEASE); else _aligned_free(p);
 #else
     if (p == HOME) munmap(p, BLOCK); else std::free(p);
@@ -132,12 +146,12 @@ void Machine::boot()
     seed_random(*m_core, 0);
     m_core->finished = 1;
     lua_State *L = m_core->L = lua_newstate(Arena::lua, m_core);
-    if (!L) throw std::bad_alloc();
+    if (!L) no_memory();
     lua_gc(L, LUA_GCSETPAUSE, 125); // PICO-8 also cleans up when memory use has grown by a quarter
     lua_gc(L, LUA_GCSETSTEPMUL, 400);
     Running scope(this);
     open_api(L);
-    if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=yap8c") || lua_pcall(L, 0, 0, 0)) throw std::bad_alloc();
+    if (luaL_loadbuffer(L, PRELUDE, sizeof(PRELUDE) - 1, "=yap8c") || lua_pcall(L, 0, 0, 0)) no_memory();
     lua_setpico8memory(L, m_core->ram);
 
     m_static.assign(api_hidden, api_hidden + api_hidden_count);
@@ -284,14 +298,6 @@ bool Machine::fetch(const std::string &name, Cart &out)
     for (int version = 99; site && version >= 0; --version)
         if (look(plain + "-" + std::to_string(version) + ".p8.png")) return true;
     return false;
-}
-
-const char *Machine::save_name_error(const std::string &name)
-{
-    if (name.empty()) return "bad cart data id";
-    for (char c : name)
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return "cart data id: bad char";
-    return nullptr;
 }
 
 Machine::Kept &Machine::kept(const std::string &name)
@@ -500,6 +506,10 @@ void Machine::change_cart()
     else fail("this game needs another cart: " + next + ". put it in the same folder.");
 }
 
+#ifdef __wasm__
+extern "C" __attribute__((import_module("env"), import_name("host_clock"))) void host_clock(int64_t *now, int32_t *zone);
+static void read_clock(Core &c) { host_clock(&c.clock, &c.zone); }
+#else
 static void read_clock(Core &c)
 {
     const std::time_t now = std::time(nullptr);
@@ -509,6 +519,7 @@ static void read_clock(Core &c)
     utc.tm_isdst = -1; // unknown, so that both sides of the difference are in the same season
     c.zone = int32_t(now - std::mktime(&utc));
 }
+#endif
 
 void Machine::tick()
 {
@@ -783,22 +794,13 @@ bool Machine::other_version(const void *in, size_t size)
     return !std::memcmp(h.magic, "YAP8", 4) && h.layout != layout();
 }
 
-bool Machine::restore(const void *in, size_t size)
+// Looks at the block's first part, a Core.
+bool Machine::good_block(const char *block, uint32_t used) const
 {
-    Header h;
-    if (size < sizeof(h)) return false;
-    std::memcpy(&h, in, sizeof(h));
-    const size_t statics = m_static.size() * sizeof(void *);
-    if (std::memcmp(h.magic, "YAP8", 4) || h.layout != layout() || h.statics != m_static.size() ||
-        h.used < sizeof(Core) || h.used > BLOCK || size < sizeof(h) + statics + h.used)
-        return false;
-    const char *p = static_cast<const char *>(in) + sizeof(h);
-    const char *block = p + statics;
-
     // The block's own idea of its size has to agree.
     Arena arena;
     std::memcpy(static_cast<void *>(&arena), block, sizeof arena);
-    if (arena.high != h.used) return false;
+    if (arena.high != used) return false;
 
     // These become the names of files.
     uint32_t saving, waiting;
@@ -811,6 +813,29 @@ bool Machine::restore(const void *in, size_t size)
     std::memcpy(&waiting, block + offsetof(Core, waiting), sizeof waiting);
     if (saving > 1 || waiting > 4 || (saving && !good(offsetof(Core, save_name)))) return false;
     for (size_t i = 0; i < waiting; ++i) if (!good(offsetof(Core, left) + i * sizeof *m_core->left)) return false;
+    return true;
+}
+
+bool Machine::accept(const char *block, uint32_t used)
+{
+    if (used < sizeof(Core) || used > BLOCK || !good_block(block, used)) return false;
+    store_before(block);
+    return true;
+}
+
+bool Machine::restore(const void *in, size_t size)
+{
+    Header h;
+    if (size < sizeof(h)) return false;
+    std::memcpy(&h, in, sizeof(h));
+    const size_t statics = m_static.size() * sizeof(void *);
+    if (std::memcmp(h.magic, "YAP8", 4) || h.layout != layout() || h.statics != m_static.size() ||
+        h.used < sizeof(Core) || h.used > BLOCK || size < sizeof(h) + statics + h.used)
+        return false;
+    const char *p = static_cast<const char *>(in) + sizeof(h);
+    const char *block = p + statics;
+
+    if (!good_block(block, h.used)) return false;
 
     // Same block, same code: rewind, run-ahead and netplay all land here.
     const uint32_t high = m_core->arena.high;

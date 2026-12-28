@@ -28,6 +28,7 @@ Three rules explain most of what looks odd:
 | `src/machine.*` | The machine: loading a cart, running a frame, the pause menu, states, changing carts |
 | `src/timing.h` | What PICO-8's own main loop costs, and when a frame counts as slow |
 | `src/arena.*` | Memory inside the block. Lua gets all of its memory here |
+| `src/box/` | The box that the machine runs in for players: see below |
 | `src/relocate.*` | Makes a state fit another address: walks everything Lua has and rewrites the pointers |
 | `src/api.cpp` | Functions for carts: coroutines, tables, memory, random numbers, strings |
 | `src/api_draw.cpp` | Functions for carts: drawing, map, input, system. Reads the arguments and charges the cycles |
@@ -69,6 +70,27 @@ Loading into the same block is a copy back, which rewind and run-ahead do every 
 - States may come from another machine or a damaged file. `restore()` refuses what it can tell. Lengths and indexes read
   from the block must not be used outside of it.
 
+### The box
+
+What players get is not this machine as compiled C++, but the same sources made into C code that can't reach anything outside one
+array: `tools/make_box.py` compiles them to WebAssembly with zig, turns that into C with wasm2c (from `wabt`), and writes
+`src/box/box_core.c`. **Run it after every change** to the machine, Lua or `src/box/guest.cpp`, and commit the result: the machines
+that build the core for others don't have these tools. `check.sh boxed` fails when it was forgotten.
+
+A save state can hold any wrong address or number, and people share them. In the box the worst it can do is wreck the box:
+
+- Every address is checked. A strip behind the box takes in the fixed parts of addresses, so that the fields of an object need one check.
+- Functions can only be called by their number in a table, and with the right arguments.
+- Loops and functions that call themselves have limits, far above what games need (`BOX_STEPS`, `BOX_DEPTH`).
+- When any of that fails, `box.cpp` empties the box and starts the cart again.
+
+`box.cpp` is the outside. **Whatever it gets from inside can be a lie**, so it copies and checks each size, address and name. Its
+functions that the inside can call (`host_...`) are all there is: a file beside the cart, saved numbers, the clock.
+
+States are the block as it is. Inside, everything has the same address on every device, so no address needs to be changed.
+The plain machine is what the tools and most tests use, and is quicker to work with. `tools/check_boxed.sh` makes sure that both do
+the same in every cart, and loads damaged states. The box takes about a third more time. What follows about addresses is about the plain machine.
+
 ### Two players online
 
 RetroArch's netplay runs the game on both sides, sends only the buttons, and goes back a few frames when the other player's come
@@ -99,7 +121,7 @@ README tells what players notice of this.
 
 ## How we know that it is right
 
-There are six questions, each with its own tools.
+There are seven questions, each with its own tools.
 
 | Question | Asked with | Answers | Checked by |
 | --- | --- | --- | --- |
@@ -108,6 +130,7 @@ There are six questions, each with its own tools.
 | Does it sound the same? | Carts that export their sounds (`sound_carts.py`), or call `sfx()` and `music()` as games do (`live_carts.py`) | Samples; `stat()` at every frame | `check_sound.sh` |
 | Do whole games play the same? | Recordings of plays, or made-up presses (`replay.py`) | A number for every new picture | `replay.py --again` |
 | Do two devices stay together? | Two processes (`twin.cpp`), two RetroArches (`netplay.py`) | None needed: both have to agree | `check_twins.sh` |
+| Can a save state do harm? | Damaged states, in the box (`boxed.cpp`) | None needed: the program survives | `check_boxed.sh` |
 | Can a cart do harm? | Carts made to (`tests/hostile.cpp`), and made-up or damaged ones (`fuzz.cpp`) with the compiler's memory checks | None needed: no crash, no frame that takes seconds | `check_fuzz.sh` |
 
 `check_fuzz.sh SEED SECONDS` looks further than the usual run. It notices writes around a cart's memory and anything the compiler's

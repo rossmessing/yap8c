@@ -11,8 +11,8 @@ RA = "/Applications/RetroArch.app/Contents/MacOS/RetroArch"
 ID = os.environ.get("ID", ""); B = int(ID or 0) * 200 # ID=1, 2 ...: several pairs at a time
 cart, seconds, delay = os.path.abspath(sys.argv[1]), float((sys.argv + ["20"])[2]), float(sys.argv[3]) / 1000 if len(sys.argv) > 3 else 0
 core = H + "/netplay_libretro.dylib"
-if not os.path.exists(core) or any(os.path.getmtime(f) > os.path.getmtime(core) for f in (R + "/tools/netplay.mm", R + "/src/libretro/libretro.cpp", R + "/build/libyap8c.a")):
-    subprocess.run(["c++", "-std=c++17", "-O2", "-bundle", "-framework", "Foundation", "-I" + R + "/src", "-I" + R + "/src/libretro", "-I" + R + "/third_party/z8lua", R + "/tools/netplay.mm", R + "/build/libyap8c.a", "-o", core + ID], check=True)
+if not os.path.exists(core) or any(os.path.getmtime(f) > os.path.getmtime(core) for f in (R + "/tools/netplay.mm", R + "/src/libretro/libretro.cpp", R + "/build/libyap8c_box.a")):
+    subprocess.run(["c++", "-std=c++17", "-O2", "-bundle", "-framework", "Foundation", "-I" + R + "/src", "-I" + R + "/src/libretro", "-I" + R + "/third_party/z8lua", R + "/tools/netplay.mm", R + "/build/libyap8c_box.a", "-o", core + ID], check=True)
     os.replace(core + ID, core)
 PORT, late = 56435 + B, os.environ.get("LATE")
 def start(who, base, more):

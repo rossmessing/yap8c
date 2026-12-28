@@ -10,6 +10,7 @@
 #include "api.h"
 #include "palette32.h"
 #include <cstdlib>
+#include <ctime>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -139,3 +140,17 @@ int main(int argc, char **argv)
     if (!show) std::printf("%s: %zu of %zu checks the same, %.1f of %.1f seconds\n", play.cart.c_str(), check - wrong, play.checks.size(), now60() / 60., play.end / 60.);
     return wrong || now60() < play.end;
 }
+
+// Some games show the date, so with DATE, in seconds since 1970, it is that day again. This takes the place of the C library's.
+#ifndef _WIN32
+extern "C" time_t time(time_t *to)
+{
+    timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    static const time_t first = now.tv_sec, day = std::getenv("DATE") ? time_t(std::atoll(std::getenv("DATE"))) : first;
+    const time_t t = day + (now.tv_sec - first);
+    if (to) *to = t;
+    return t;
+}
+#endif
+

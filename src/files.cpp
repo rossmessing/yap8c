@@ -1,5 +1,7 @@
 // yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
 #include "files.h"
+#include "cart.h"
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <sys/types.h>
@@ -66,6 +68,20 @@ bool write_file(const std::string &path, const std::string &data)
     ok = settle(f) && ok; // on the card before it takes the old one's place, or a power cut can leave it empty
     ok = !std::fclose(f) && ok;
     return ok && move_file(part, path);
+}
+
+bool read_beside(const std::string &folder, const std::string &name, std::string &data)
+{
+    if (name.empty() || name[0] == '/' || name[0] == '\\' || name.find('\0') != std::string::npos) return false;
+#ifdef _WIN32
+    if (name.find(':') != std::string::npos) return false; // another drive
+#endif
+    for (size_t at = 0; at < name.size(); ) {
+        const size_t end = std::min(name.find_first_of("/\\", at), name.size());
+        if (name.compare(at, end - at, "..") == 0) return false;
+        at = end + 1;
+    }
+    return read_file(folder + name, data, 4 << 20) == Read::OK;
 }
 
 } // namespace yap8c

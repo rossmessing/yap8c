@@ -96,6 +96,8 @@ public:
     size_t save(void *out, size_t capacity, bool numbered = false) const;
     bool restore(const void *in, size_t size);     // leaves the machine alone on failure
     static bool other_version(const void *state, size_t size); // whether that is why
+    // For src/box, which copies states by itself: whether one with this first part, a Core, is good. If so, it has to follow.
+    bool accept(const char *block, uint32_t used);
 
     Core &core() { return *m_core; }
     const Core &core() const { return *m_core; }
@@ -121,7 +123,13 @@ public:
     void forget_saves();  // the numbers are someone else's: drop them
 
     // For the cart-facing functions.
-    static const char *save_name_error(const std::string &name); // null if PICO-8 takes it
+    static const char *save_name_error(const std::string &name) // null if PICO-8 takes it
+    {
+        if (name.empty()) return "bad cart data id";
+        for (char c : name)
+            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return "cart data id: bad char";
+        return nullptr;
+    }
     bool open_save(const std::string &name);
     void sample(bool clock = true);        // time and buttons, once per update
     bool fetch(const std::string &name, Cart &out);
@@ -149,6 +157,7 @@ private:
     void leave_save();
     void store_soon();
     void store_before(const char *block);
+    bool good_block(const char *block, uint32_t used) const;
     std::map<std::string, Kept> m_kept;     // what the disk has, as far as we know
     Kept m_spare;                           // for names beyond the most we keep
     uint32_t m_since = 0, m_next = 0;       // ticks: when the first unwritten change was seen, and when writing is allowed

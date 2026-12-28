@@ -1,8 +1,8 @@
 // yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
 // The RetroArch (libretro) side of yap8c.
 #include "libretro.h"
+#include "../box/box.h"
 #include "files.h"
-#include "machine.h"
 #include "play.h"
 #include <algorithm>
 #include <cstdarg>
@@ -19,6 +19,9 @@
 #ifndef RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX
 #define RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX (82 | RETRO_ENVIRONMENT_EXPERIMENTAL)
 #endif
+#ifndef YAP8C_NAME // another one, to try a build beside the usual one: RetroArch keeps states and settings by it
+#define YAP8C_NAME "yap8c"
+#endif
 using namespace yap8c;
 
 static retro_environment_t s_env;
@@ -27,9 +30,7 @@ static retro_audio_sample_batch_t s_audio;
 static retro_input_poll_t s_poll;
 static retro_input_state_t s_input;
 static retro_log_printf_t s_log;
-static std::unique_ptr<Machine> s_machine;
-static std::unique_ptr<Cart> s_cart;
-static uint16_t s_screen[128 * 128];
+static std::unique_ptr<Box> s_machine;
 static uint32_t s_boost = 1;
 static bool s_spread;
 #ifdef YAP8C_SPREAD_ON // builds for slow handhelds start with it on
@@ -355,13 +356,12 @@ void retro_deinit()
 {
     if (s_machine) { s_machine->store_now(); write_play(); }
     s_machine.reset();
-    s_cart.reset();
 }
 
 void retro_get_system_info(retro_system_info *i)
 {
     std::memset(i, 0, sizeof *i);
-    i->library_name = "yap8c";
+    i->library_name = YAP8C_NAME;
     i->library_version = "0.1";
     i->valid_extensions = "p8|png";
     i->need_fullpath = true; // multi-cart games read the files beside them
@@ -387,24 +387,22 @@ bool retro_load_game(const retro_game_info *game)
     s_env(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &keys);
     std::memset(s_keys, 0, sizeof s_keys);
     s_typed_count = 0;
-    uint64_t quirks = RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE | RETRO_SERIALIZATION_QUIRK_PLATFORM_DEPENDENT;
+    uint64_t quirks = RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE;
     s_env(RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS, &quirks);
 
     const std::string path = game->path;
     const size_t slash = path.find_last_of("/\\");
     const std::string folder = slash == std::string::npos ? "" : path.substr(0, slash + 1);
     const ReadFile read = [folder](const std::string &name, std::string &out) { return read_beside(folder, name, out); };
-    std::string data, error;
-    s_cart = std::make_unique<Cart>();
+    std::string data;
     if (!read(path.substr(folder.size()), data)) { show("Cannot open " + path); return false; }
-    if (!parse_cart(data, path.substr(folder.size()), read, *s_cart, error)) { show(error); return false; }
-    s_machine = std::make_unique<Machine>();
+    s_machine = std::make_unique<Box>();
     s_machine->read = read;
     s_machine->seed = uint32_t(std::time(nullptr));
     set_up_saves(folder, path.substr(folder.size()));
     set_up_recording();
     s_state_size = 0;
-    if (!s_machine->load(*s_cart)) say(RETRO_LOG_ERROR, s_machine->error.c_str()); // the screen explains it
+    if (!s_machine->open(path.substr(folder.size()), data)) { show(s_machine->error); s_machine.reset(); return false; }
     read_options();
     return true;
 }
@@ -413,21 +411,20 @@ void retro_unload_game()
 {
     if (s_machine) { s_machine->store_now(); write_play(); }
     s_machine.reset();
-    s_cart.reset();
 }
 
 void retro_reset()
 {
     if (!s_machine) return;
     if (s_guest) s_machine->forget_saves();
-    s_machine->load(*s_cart);
+    s_machine->reset();
     if (!s_online) s_guest = false; // the host's reset reaches the guest too
 }
 
 void retro_run()
 {
     if (!s_machine) return;
-    Core &c = s_machine->core();
+    Box::Seen &c = s_machine->core();
     bool changed = false;
     if (s_env(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &changed) && changed) read_options();
     // Both players' games have to go the same way, so online the options are those in the state, which are the host's.
@@ -472,8 +469,8 @@ void retro_run()
     s_machine->tick();
     if (!s_machine->output.empty()) { say(RETRO_LOG_INFO, s_machine->output.c_str()); s_machine->output.clear(); }
     if (!s_machine->error.empty()) { say(RETRO_LOG_ERROR, s_machine->error.c_str()); s_machine->error.clear(); }
-    s_machine->video(s_screen, 128);
-    s_video(s_screen, 128, 128, 128 * 2);
+    if (s_machine->restarted) { s_machine->restarted = false; show("The game or a save state did something impossible, so the game was started again"); }
+    s_video(s_machine->picture(), 128, 128, 128 * 2);
     int16_t both[2 * (sizeof c.heard / sizeof *c.heard)]; // left and right
     for (uint32_t i = 0; i < c.heard_count; ++i) both[i * 2] = both[i * 2 + 1] = c.heard[i];
     s_audio(both, c.heard_count);
@@ -484,7 +481,7 @@ void retro_run()
 size_t retro_serialize_size()
 {
     if (!s_machine) return 0;
-    const size_t mb = 1 << 20, now = s_machine->state_size(), max = Machine::state_size_max();
+    const size_t mb = 1 << 20, now = s_machine->state_size(), max = Box::state_size_max();
     if (now > s_state_size) s_state_size = std::min(std::max(2 * mb, (now + mb / 2 + mb - 1) / mb * mb), max);
     return s_state_size;
 }
@@ -493,7 +490,7 @@ bool retro_serialize(void *out, size_t size)
 {
     if (!s_machine) return false;
     look_for_host(true, true);
-    const size_t n = s_machine->save(out, size, s_online > 0);
+    const size_t n = s_machine->save(out, size);
     if (!n) return false;
     std::memset(static_cast<char *>(out) + n, 0, size - n);
     return true;
@@ -506,7 +503,7 @@ bool retro_unserialize(const void *in, size_t size)
         look_for_host(false, true); // after restore(), which writes our own progress first
         return true;
     }
-    show(Machine::other_version(in, size) ? "This save state is from another version of yap8c and can't be loaded" : "This save state is damaged and can't be loaded");
+    show(Box::other_version(in, size) ? "This save state is from another version of yap8c and can't be loaded" : "This save state is damaged and can't be loaded");
     return false;
 }
 
@@ -519,7 +516,7 @@ void *retro_get_memory_data(unsigned id)
 size_t retro_get_memory_size(unsigned id)
 {
     if (!s_machine) return 0;
-    return id == RETRO_MEMORY_SYSTEM_RAM ? sizeof s_machine->core().ram : 0;
+    return id == RETRO_MEMORY_SYSTEM_RAM ? RAM_SIZE : 0;
 }
 
 } // extern "C"

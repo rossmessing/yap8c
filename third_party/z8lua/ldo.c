@@ -5,7 +5,9 @@
 */
 
 
+#ifndef __wasm__
 #include <setjmp.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 
@@ -48,7 +50,15 @@
 */
 #if !defined(LUAI_THROW)
 
-#if defined(__cplusplus) && !defined(LUA_USE_LONGJMP)
+#if defined(__wasm__)
+/* yap8c: there are no jumps in the box, so src/box/box.cpp makes them outside. C is what it finds the way back by */
+extern "C" __attribute__((import_module("env"), import_name("host_try"))) void host_try (void (*f)(lua_State *, void *), lua_State *L, void *ud, void *c);
+extern "C" __attribute__((import_module("env"), import_name("host_throw"), noreturn)) void host_throw (void *c);
+#define LUAI_THROW(L,c)		host_throw(c)
+#define LUAI_TRY(L,c,a)		host_try(f, L, ud, c);
+#define luai_jmpbuf		int  /* dummy variable */
+
+#elif defined(__cplusplus) && !defined(LUA_USE_LONGJMP)
 /* C++ exceptions */
 #define LUAI_THROW(L,c)		throw(c)
 #define LUAI_TRY(L,c,a) \

@@ -21,6 +21,9 @@ ifneq (,$(findstring win,$(platform)))
   ifeq ($(origin CXX),default) # libretro's servers name a cross compiler in the environment
     CXX := g++
   endif
+  ifeq ($(origin CC),default)
+    CC := gcc
+  endif
   SHARED := -shared -static -static-libgcc -static-libstdc++ -s -Wl,--version-script=src/libretro/link.T
 else ifneq (,$(filter ios-arm64 tvos-arm64,$(platform)))
   SDK := $(if $(filter ios%,$(platform)),iphoneos,appletvos)
@@ -29,6 +32,7 @@ else ifneq (,$(filter ios-arm64 tvos-arm64,$(platform)))
     IOSSDK := $(shell xcodebuild -version -sdk $(SDK) Path)
   endif
   CXX = c++ -arch arm64 -isysroot $(IOSSDK) -m$(SDK)-version-min=12.0
+  CC = cc -arch arm64 -isysroot $(IOSSDK) -m$(SDK)-version-min=12.0
   FLAGS += -fPIC
   SHARED := -dynamiclib -Wl,-exported_symbol,_retro_*
 else ifneq (,$(findstring osx,$(platform)))
@@ -45,7 +49,7 @@ else
   LIBS := -lm
 endif
 
-OBJECTS := $(SOURCES_LUA:.c=.o) $(SOURCES_CXX:.cpp=.o)
+OBJECTS := $(SOURCES_C:.c=.o) $(SOURCES_CXX:.cpp=.o)
 ifneq ($(OBJ_DIR),)
   OBJECTS := $(addprefix $(OBJ_DIR)/,$(OBJECTS))
   OBJ_PREFIX := $(OBJ_DIR)/
@@ -54,10 +58,9 @@ endif
 all: $(TARGET)
 $(TARGET): $(OBJECTS)
 	$(CXX) $(ARCH_FLAGS) $(SHARED) -o $@ $(OBJECTS) $(LDFLAGS) $(LIBS)
-# Lua is compiled as C++, for its fixed point number class.
 $(OBJ_PREFIX)%.o: %.c
 	@mkdir -p $(@D)
-	$(CXX) $(ARCH_FLAGS) -x c++ -std=c++17 -w $(FLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
+	$(CC) $(ARCH_FLAGS) -std=gnu11 -w $(FLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 $(OBJ_PREFIX)%.o: %.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(ARCH_FLAGS) -std=c++17 $(FLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@

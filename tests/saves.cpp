@@ -361,6 +361,26 @@ int main(int argc, char **argv)
         held = 99;
     }
 
+    // A state full of wrong addresses: the game starts again, tells why, and works.
+    open("wrecked", "n=0 t={} function _update() n+=1 t[n%50]={n,tostr(n)} poke4(0x4300,n) end");
+    {
+        run(100);
+        std::string state(retro_serialize_size(), 0);
+        CHECK(retro_serialize(&state[0], state.size()));
+        uint32_t used;
+        std::memcpy(&used, &state[8], 4);
+        for (size_t at = (16 + used - 40000) & ~size_t(3); at < used; at += 4) std::memset(&state[at], 0x7f, 4);
+        told.clear();
+        CHECK(retro_unserialize(state.data(), state.size()));
+        run(200);
+        CHECK(told.find("started again") != std::string::npos);
+        const uint8_t *ram = static_cast<const uint8_t *>(retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM));
+        const int now = ram[0x4302] | ram[0x4303] << 8;
+        run(20);
+        CHECK(now > 0 && (ram[0x4302] | ram[0x4303] << 8) == now + 10);
+        retro_unload_game();
+    }
+
     // RetroArch can have made a folder for this core already, or name none.
     saves = dir + "/yap8c/";
     open("sorted", "cartdata(\"sorted\")");

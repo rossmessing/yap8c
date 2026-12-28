@@ -292,3 +292,6 @@ sub('lobject.h', [
 ("  int b;           /* booleans */\n", "  int b;           /* booleans */\n  size_t w;        /* yap8c: all of it */\n"),
 ])
 sub('lobject.h', [("#define TValuefields	Value value_; int tt_\n", '#define TValuefields\tValue value_; ptrdiff_t tt_\t/* yap8c: an int would leave half of what was there */\n')])
+
+# ---- the box (src/box) ----
+sub('ldo.c', [('#include <setjmp.h>\n', '#ifndef __wasm__\n#include <setjmp.h>\n#endif\n'), ('#if defined(__cplusplus) && !defined(LUA_USE_LONGJMP)\n', '#if defined(__wasm__)\n/* yap8c: there are no jumps in the box, so src/box/box.cpp makes them outside. C is what it finds the way back by */\nextern "C" __attribute__((import_module("env"), import_name("host_try"))) void host_try (void (*f)(lua_State *, void *), lua_State *L, void *ud, void *c);\nextern "C" __attribute__((import_module("env"), import_name("host_throw"), noreturn)) void host_throw (void *c);\n#define LUAI_THROW(L,c)\t\thost_throw(c)\n#define LUAI_TRY(L,c,a)\t\thost_try(f, L, ud, c);\n#define luai_jmpbuf\t\tint  /* dummy variable */\n\n#elif defined(__cplusplus) && !defined(LUA_USE_LONGJMP)\n')])
