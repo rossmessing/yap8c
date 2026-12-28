@@ -369,7 +369,7 @@ int main(int argc, char **argv)
         CHECK(retro_serialize(&state[0], state.size()));
         uint32_t used;
         std::memcpy(&used, &state[8], 4);
-        for (size_t at = (16 + used - 40000) & ~size_t(3); at < used; at += 4) std::memset(&state[at], 0x7f, 4);
+        for (size_t at = (24 + used - 40000) & ~size_t(3); at < used; at += 4) std::memset(&state[at], 0x7f, 4);
         told.clear();
         CHECK(retro_unserialize(state.data(), state.size()));
         run(200);
@@ -396,6 +396,9 @@ int main(int argc, char **argv)
     saves = dir;
     for (const char *n : {"one", "level", "late", "count", "busy", "older", "smuggled", "locked", "else", "half", "first", "g", "h", "ahead", "net"}) forget(n);
     std::remove((dir + "/srm.p8.srm").c_str());
+    std::string secret = slurp(dir + "/yap8c/this-device.key");
+    CHECK(secret.size() == 16 && secret != std::string(16, secret[0]));
+    std::remove((dir + "/yap8c/this-device.key").c_str());
     CHECK(!rmdir((dir + "/yap8c").c_str()) && !rmdir(dir.c_str())); // nothing else was made
     retro_deinit();
     std::puts(failed ? "failed" : "ok");

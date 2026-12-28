@@ -98,8 +98,10 @@ are online, the options of the host count for both, and the keyboard doesn't rea
 ## Known limits
 
 - States only load in the same version of yap8c, but on any device.
-- Neither carts nor save states are trusted: both run in a box that can only reach its own memory, the files next to the cart, and
-  the numbers that games save. A damaged state can make the game start again, and one made to do harm could spoil saved progress.
+- Save states from other people are safe to load, and so is playing online with strangers. yap8c recognises the states it made on this
+  device. After loading any other, the game runs in a sandbox until you restart it, which takes a bit more of the processor. A
+  damaged state can make the game start again, and one made to do harm could spoil saved progress, but not reach anything else.
+  The file `this-device.key` among the saves is what yap8c recognises its states by. Don't share it. If it's lost, nothing breaks.
 - Carts can only read files in their own folder and the folders below it, up to 4 MB each.
 - Noise is random, so it matches PICO-8 in loudness and character, not sample by sample.
 - Sounds that are not the same sample by sample, such as slides, sound the same or nearly so: at most 1.5 dB off

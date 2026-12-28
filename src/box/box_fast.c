@@ -1,0 +1,22 @@
+// Made by tools/make_box.py: box_core.c without its checks, under other names
+#define BOX_FAST
+#define wasm2c_core_instantiate fast_wasm2c_core_instantiate
+#define wasm2c_core_free fast_wasm2c_core_free
+#define wasm2c_core_get_func_type fast_wasm2c_core_get_func_type
+#define w2c_core_memory fast_w2c_core_memory
+#define w2c_core_0x5F_stack_pointer fast_w2c_core_0x5F_stack_pointer
+#define w2c_core_0x5Finitialize fast_w2c_core_0x5Finitialize
+#define w2c_core_box_front fast_w2c_core_box_front
+#define w2c_core_box_buffer fast_w2c_core_box_buffer
+#define w2c_core_box_load fast_w2c_core_box_load
+#define w2c_core_box_reset fast_w2c_core_box_reset
+#define w2c_core_box_tick fast_w2c_core_box_tick
+#define w2c_core_box_type fast_w2c_core_box_type
+#define w2c_core_box_said fast_w2c_core_box_said
+#define w2c_core_box_store fast_w2c_core_box_store
+#define w2c_core_box_forget fast_w2c_core_box_forget
+#define w2c_core_box_accepts fast_w2c_core_box_accepts
+#define w2c_core_box_core_size fast_w2c_core_box_core_size
+#define w2c_core_box_accepted fast_w2c_core_box_accepted
+#define w2c_core_box_call fast_w2c_core_box_call
+#include "box_core.c"

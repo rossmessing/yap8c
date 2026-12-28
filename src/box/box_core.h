@@ -172,3 +172,31 @@ void w2c_core_box_call(w2c_core*, u32, u32, u32);
 #endif
 
 #endif  /* BOX_CORE_H_GENERATED_ */
+
+// The functions are there twice: with all checks, and without, for what is known to be harmless. Both work on the same memory.
+struct box_calls {
+  void (*use)(w2c_core*);  // puts these functions into the table
+  void (*instantiate)(w2c_core*, struct w2c_env*, struct w2c_wasi__snapshot__preview1*);
+  void (*initialize)(w2c_core*);
+  u32 (*box_front)(w2c_core*);
+  u32 (*box_buffer)(w2c_core*, u32);
+  u32 (*box_load)(w2c_core*, u32, u32);
+  void (*box_reset)(w2c_core*);
+  void (*box_tick)(w2c_core*);
+  void (*box_type)(w2c_core*, u32);
+  void (*box_said)(w2c_core*);
+  void (*box_store)(w2c_core*);
+  void (*box_forget)(w2c_core*);
+  u32 (*box_accepts)(w2c_core*, u32);
+  u32 (*box_core_size)(w2c_core*);
+  void (*box_accepted)(w2c_core*, u32, u32);
+  void (*box_call)(w2c_core*, u32, u32, u32);
+};
+#ifdef __cplusplus
+extern "C" {
+#endif
+BOX_OURS const struct box_calls box_checked, box_fast;
+BOX_OURS w2c_core box_core;
+#ifdef __cplusplus
+}
+#endif

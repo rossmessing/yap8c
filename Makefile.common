@@ -1,5 +1,5 @@
 # Sources and flags shared by Makefile (libretro's build machines) and jni/Android.mk.
 # CMakeLists.txt is the one to use for development. The machine itself is in box_core.c: see tools/make_box.py.
-SOURCES_C := $(CORE_DIR)/src/box/box_core.c $(CORE_DIR)/src/box/runtime.c
+SOURCES_C := $(CORE_DIR)/src/box/box_core.c $(CORE_DIR)/src/box/box_fast.c $(CORE_DIR)/src/box/runtime.c
 SOURCES_CXX := $(CORE_DIR)/src/box/box.cpp $(CORE_DIR)/src/files.cpp $(CORE_DIR)/src/libretro/libretro.cpp
 COREFLAGS := -DNDEBUG -fno-strict-aliasing -fwrapv -I$(CORE_DIR)/src -I$(CORE_DIR)/third_party/z8lua

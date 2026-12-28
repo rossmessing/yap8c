@@ -68,7 +68,6 @@ once('((t)table.data[x].func)(__VA_ARGS__)', '((t)box_table[x].func)(__VA_ARGS__
 c, n = re.subn(r'instance->w2c_T0\.data\[var_i\d+\]\.module_instance', '0', c)
 if not n: sys.exit('box: calls through the table look different now')
 c = c.replace('instance->', 'box_core.')
-once('FUNC_TYPE_T(w2c_core_t0)', 'static w2c_core box_core;\n\nFUNC_TYPE_T(w2c_core_t0)')
 
 # ---- what could go on forever: loops, and functions that call themselves in some way ----
 start = c.index('\nvoid w2c_core_0x5Finitialize(w2c_core* instance) {')  # first come the exports, which only call others
@@ -115,7 +114,33 @@ build = int(hashlib.sha256(wasm.read_bytes()).hexdigest()[:8], 16)
 head = '''// The machine in its box. Don't change this file: it is made from the readable sources in src and third_party.
 ''' + mark + '''#include "runtime.h"
 '''
-OUT.write_text(head + c + f'\nconst uint32_t box_build = 0x{build:08x}u;\n')
 h = (TMP / 'box_core.h').read_text().replace('#include "wasm-rt.h"', '#include "runtime.h"')
+exports = re.findall(r'^(\w+) w2c_core_(box_\w+)\((.*)\);$', h, re.M)
+c += f'''
+#ifndef BOX_FAST
+const uint32_t box_build = 0x{build:08x}u;
+#endif
+const struct box_calls BOX_CALLS = {{init_tables, wasm2c_core_instantiate, w2c_core_0x5Finitialize, {', '.join('w2c_core_' + n for _, n, _ in exports)}}};
+'''
+h += '''
+// The functions are there twice: with all checks, and without, for what is known to be harmless. Both work on the same memory.
+struct box_calls {
+  void (*use)(w2c_core*);  // puts these functions into the table
+  void (*instantiate)(w2c_core*, struct w2c_env*, struct w2c_wasi__snapshot__preview1*);
+  void (*initialize)(w2c_core*);
+''' + ''.join(f'  {r} (*{n})({a});\n' for r, n, a in exports) + '''};
+#ifdef __cplusplus
+extern "C" {
+#endif
+BOX_OURS const struct box_calls box_checked, box_fast;
+BOX_OURS w2c_core box_core;
+#ifdef __cplusplus
+}
+#endif
+'''
+OUT.write_text(head + c)
 OUT.with_suffix('.h').write_text('// Made by tools/make_box.py, as box_core.c\n' + h)
+public = re.findall(r'^[\w*]+ (w2c_core_\w+|wasm2c_core_\w+)\(', h, re.M)
+OUT.with_name('box_fast.c').write_text('// Made by tools/make_box.py: box_core.c without its checks, under other names\n#define BOX_FAST\n' +
+    ''.join(f'#define {n} fast_{n}\n' for n in public) + '#include "box_core.c"\n')
 print(f'box: {accesses} memory accesses, {loops} loops, {len(around) - 1} of {len(calls) - 1} functions in circles, {wasm.stat().st_size >> 10} KB of WebAssembly, {OUT.stat().st_size >> 10} KB of C, build {build:08x}')

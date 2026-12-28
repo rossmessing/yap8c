@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <random>
 #ifndef RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT // newer than our libretro.h
 #define RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT (72 | RETRO_ENVIRONMENT_EXPERIMENTAL)
 #define RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY 3
@@ -154,6 +155,32 @@ static void look_for_host(bool ours, bool state)
     show("Netplay: progress is not saved until you restart the game");
 }
 
+// yap8c recognises its own states by a stamp, which takes a secret that every device makes for itself.
+// Without it, a state counts as someone else's: it loads, but the game then runs a bit slower, with all checks on.
+static const char *const SECRET = "this-device.key";
+static bool find_secret(uint8_t *bytes)
+{
+    std::string kept;
+    if (read_file(s_saves + SECRET, kept, 64) == Read::OK && kept.size() == Stamp::SECRET) { std::memcpy(bytes, kept.data(), Stamp::SECRET); return true; }
+    if (s_copy) return false;
+    try {
+        std::random_device random;
+        for (size_t i = 0; i < Stamp::SECRET; ++i) bytes[i] = uint8_t(random());
+    }
+    catch (...) { return false; }
+    make_folder(s_saves.substr(0, s_saves.size() - 1));
+    write_file(s_saves + SECRET, std::string(reinterpret_cast<char *>(bytes), Stamp::SECRET)); // if not, it is good until the game is closed
+    return true;
+}
+
+static Box::Proof proof()
+{
+    int context = 0;
+    if (!s_env(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context)) return Box::Proof::STAMP;
+    if (context == RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY) return Box::Proof::NONE; // RetroArch compares the states of both players
+    return context == 1 || context == 2 ? Box::Proof::HOST : Box::Proof::STAMP; // 1, 2: run-ahead, which keeps them to itself
+}
+
 // Early versions kept saves in RetroArch's .srm file: four times a number made from the name, and the
 // bytes. They are read when a name has no file yet, and left alone.
 static bool find_old_saved(const std::string &name, const std::string &srm, uint8_t *bytes)
@@ -190,6 +217,7 @@ static void set_up_saves(const std::string &folder, const std::string &file)
         return Machine::Found::YES;
     };
     s_machine->keep_saved = keep_saved;
+    s_machine->secret = find_secret;
 }
 
 // ---- recordings, for finding bugs: only when someone has made a folder "recordings" among the saves ----
@@ -490,7 +518,7 @@ bool retro_serialize(void *out, size_t size)
 {
     if (!s_machine) return false;
     look_for_host(true, true);
-    const size_t n = s_machine->save(out, size);
+    const size_t n = s_machine->save(out, size, proof());
     if (!n) return false;
     std::memset(static_cast<char *>(out) + n, 0, size - n);
     return true;
@@ -499,7 +527,7 @@ bool retro_serialize(void *out, size_t size)
 bool retro_unserialize(const void *in, size_t size)
 {
     if (!s_machine) return false;
-    if (s_machine->restore(in, size)) {
+    if (s_machine->restore(in, size, proof())) {
         look_for_host(false, true); // after restore(), which writes our own progress first
         return true;
     }

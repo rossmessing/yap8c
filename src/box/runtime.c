@@ -1,10 +1,12 @@
 // yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
 // What code from wasm2c needs around it, cut down to the one thing we have: a box of a fixed size in a fixed place.
 #include "runtime.h"
+#include "box_core.h"
 #include <stdlib.h>
 #include <string.h>
 
 __attribute__((aligned(4096))) uint8_t box_memory[BOX_SIZE + BOX_STRIP]; // systems only give memory to the parts that are used
+w2c_core box_core;
 int32_t box_steps;
 uint32_t box_depth;
 static bool s_used;

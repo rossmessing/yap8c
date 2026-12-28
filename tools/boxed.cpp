@@ -2,7 +2,7 @@
 // yap8c_boxed cart [ticks] [WRECKS [SEED]]
 // Plays a cart with buttons mashed in the plain machine and in the box at once: pictures, sound and memory have to be the same.
 // From time to time the box saves, plays on, and loads. With WRECKS it then loads that many damaged states and plays each for a
-// while. The box may start the cart again, but this program has to survive.
+// while. FAST=1: without the box's checks until then. The box may start the cart again, but this program has to survive.
 #include "../src/box/box.h"
 #include <chrono>
 #include <cstdio>
@@ -33,6 +33,8 @@ int main(int argc, char **argv)
     box->find_saved = find;
     box->keep_saved = [&](const std::string &n, const uint8_t *b) { saved[n].assign(reinterpret_cast<const char *>(b), Box::SAVED); return true; };
     plain->read = box->read = read;
+    box->careful = !std::getenv("FAST"); // else without checks, until the damaged states
+    box->secret = [](uint8_t *bytes) { std::memset(bytes, 1, Stamp::SECRET); return true; };
     plain->seed = box->seed = 1;
     plain->own_clock = box->own_clock = false;
     if (!read(name, data)) { std::printf("%s: can't be read\n", name.c_str()); return 1; }
@@ -77,6 +79,7 @@ int main(int argc, char **argv)
     }
     std::printf("%s: same, plain %.3f %.2f box %.3f %.2f ms, state %.3f ms %zu KB (plain %zu)\n", name.c_str(), t[0] / ticks, worst[0], t[1] / ticks, worst[1],
                 states ? state / double(states) : 0, size >> 10, plain->state_size() >> 10);
+    if (box->checked() != box->careful) { std::printf("%s: its own states aren't recognised\n", name.c_str()); return 1; }
     if (!wrecks || kept.empty()) return 0;
 
     std::mt19937 r(argc > 4 ? unsigned(std::atoi(argv[4])) : 1);
@@ -84,7 +87,7 @@ int main(int argc, char **argv)
     double longest = 0;
     for (int n = 0; n < wrecks; ++n) {
         std::vector<char> bad(kept.begin(), kept.begin() + long(size));
-        const size_t head = 16 + 8; // leaves what is checked first, or most would be refused
+        const size_t head = 24 + 8; // leaves what is checked first, or most would be refused
         for (int k = 1 << r() % 12; k--; ) {
             const size_t at = head + r() % (n % 3 ? size - head : sizeof(Core)) & ~size_t(3);
             uint32_t v;
@@ -95,6 +98,7 @@ int main(int argc, char **argv)
         }
         if (!box->restore(bad.data(), bad.size())) ++refused;
         else {
+            if (!box->checked()) { std::printf("%s: a damaged state is taken for a good one\n", name.c_str()); return 1; }
             for (int i = 0; i < 60 && !box->restarted; ++i) {
                 const auto from = Clock::now();
                 box->press(0, mash(i));

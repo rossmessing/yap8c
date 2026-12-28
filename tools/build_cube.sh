@@ -15,7 +15,7 @@ compile() { # abi target files...
     printf '%s\n' "$@" | ABI=$abi TARGET=$target xargs -P 6 -I{} sh -c 'o=$OBJ/$ABI/$(basename "$1" | tr . _).o; [ "$o" -nt "$1" ] && [ "$o" -nt $OBJ/newest ] && exit 0; case $1 in src/box/*.c) zig cc -target $TARGET $(echo "$FLAGS" | sed s/-std=c++17//) -c "$1" -o "$o";; *) zig c++ -target $TARGET $FLAGS -x c++ -c "$1" -o "$o";; esac' _ {}
 }
 CORE="$(ls src/*.cpp third_party/z8lua/*.c) third_party/lodepng/lodepng.cpp"
-BOX="src/box/box_core.c src/box/runtime.c src/box/box.cpp src/files.cpp"
+BOX="src/box/box_core.c src/box/box_fast.c src/box/runtime.c src/box/box.cpp src/files.cpp"
 compile gnu $GNU $CORE ${BOX% *} tools/boxed.cpp src/libretro/libretro.cpp & compile musl $MUSL $CORE tests/state.cpp tools/bench.cpp third_party/eris/eris.c; wait
 names() { for f in "$@"; do echo "$OBJ/$ABI/$(basename "$f" | tr . _).o"; done; }
 # nodelete: zig libraries only clean up when the program exits, so they must stay loaded.

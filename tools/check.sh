@@ -21,7 +21,7 @@ one() {
         sound) tools/check_sound.sh;;
         twins) tools/check_twins.sh;;
         fuzz) tools/check_fuzz.sh;;
-        boxed) tools/make_box.py --check || exit 1; dirs=tests; [ -d build/carts ] && dirs="tests build/carts"; TICKS=300 WRECKS=10 tools/check_boxed.sh $dirs;;
+        boxed) tools/make_box.py --check || exit 1; dirs=tests; [ -d build/carts ] && dirs="tests build/carts"; TICKS=300 WRECKS=10 tools/check_boxed.sh $dirs && FAST=1 TICKS=300 WRECKS=2 tools/check_boxed.sh $dirs;;
         pace) python3 tools/check_pace.py;;
         games) python3 tools/replay.py --again;;
         carts) [ -d build/carts ] || exit 77; tools/check_carts.sh build/carts 600;;

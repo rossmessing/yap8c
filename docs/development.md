@@ -84,12 +84,20 @@ A save state can hold any wrong address or number, and people share them. In the
 - Loops and functions that call themselves have limits, far above what games need (`BOX_STEPS`, `BOX_DEPTH`).
 - When any of that fails, `box.cpp` empties the box and starts the cart again.
 
+The checks take time, and most players never load a state from elsewhere. So the code is there twice, with checks (`box_core.c`) and
+without (`box_fast.c`, the same file with other macros), working on the same memory. Games run without. `Box::restore()` changes to
+the one with checks before it looks at a state that wasn't made here, and only a restart of the cart changes back.
+
+A state from here has a stamp (`stamp.h`) made from its contents and a secret that each device keeps in `this-device.key`, next to the
+saves. States that come out of a game with checks get none. Online there are none either, because both sides' states have to be equal.
+For run-ahead, RetroArch says that the states never left it, so no stamp is needed. `tests/box.cpp` has all these cases.
+
 `box.cpp` is the outside. **Whatever it gets from inside can be a lie**, so it copies and checks each size, address and name. Its
 functions that the inside can call (`host_...`) are all there is: a file beside the cart, saved numbers, the clock.
 
 States are the block as it is. Inside, everything has the same address on every device, so no address needs to be changed.
 The plain machine is what the tools and most tests use, and is quicker to work with. `tools/check_boxed.sh` makes sure that both do
-the same in every cart, and loads damaged states. The box takes about a third more time. What follows about addresses is about the plain machine.
+the same in every cart, and loads damaged states. The box takes about a third more time with checks, and a sixth without. What follows about addresses is about the plain machine.
 
 ### Two players online
 
@@ -145,6 +153,7 @@ Then there is what PICO-8 can't tell us, in `tests/`, run by `ctest`:
 | `hostile` | Carts, files and states that try to crash or freeze the core can't |
 | `arena` | Memory pieces never overlap, and are used again |
 | `keys`, `saves` | RetroArch's side, played by a small stand-in: keyboard, restart, files of saves, online play |
+| `box` | Only states made on this device run without checks |
 | `num` | Arithmetic |
 | `held`, `start`, `timing` | Buttons that stay down; the start; pacing. The expected answers are PICO-8's |
 

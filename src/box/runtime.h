@@ -30,6 +30,17 @@ void box_empty(void);
 }
 #endif
 
+#ifdef BOX_FAST // see "The box" in docs/development.md
+#define BOX_CALLS box_fast
+#define BOX_AT(at, more) ((uint64_t)(at) + (more))
+#define BOX_DEEPER (void)0
+#define BOX_BACK (void)0
+#define BOX_COUNT (void)0
+#define BOX_LOOP(label) goto label
+#define BOX_COUNTED (void)0
+#define BOX_MANY(bytes) (void)0
+#else
+#define BOX_CALLS box_checked
 // The limits, which the code checks by itself. tools/make_box.py puts these in.
 #define BOX_TRAP(why) wasm_rt_trap(WASM_RT_TRAP_##why)
 // The place of an access, from a number that can be anything and a fixed part that is never more than BOX_STRIP
@@ -40,3 +51,4 @@ void box_empty(void);
 #define BOX_LOOP(label) do { if (__builtin_expect(++box_loops >= BOX_STEPS, 0)) BOX_TRAP(UNREACHABLE); goto label; } while (0)
 #define BOX_COUNTED if (__builtin_expect((box_steps -= box_loops) < 0, 0)) BOX_TRAP(UNREACHABLE)
 #define BOX_MANY(bytes) (void)((box_steps -= (int32_t)((bytes) >> 6 & 0xffffff)) < 0 && (BOX_TRAP(UNREACHABLE), 0))
+#endif
