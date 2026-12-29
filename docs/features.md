@@ -45,9 +45,8 @@ and `tests/ref/mapmore.p8` against it, and read its [changelog](https://www.lexa
 From the players' [Top 200](https://nerdyteachers.com/PICO-8/Games/Top200/), these of the first 104 have never been through our
 checks, by rank. Carts have to be downloaded by hand: Lexaloffle's terms rule out scripts.
 
-Ascent, Buns: Bunny Survivor, Oblivion Eve, Kalikan, Pico Driller, Into Ruins, Pico Dino, Woodworm, Golf Sunday, Shape of
-Mind, Air Delivery, Marballs 2, Freezing Knights, The Lost Night, Pico Arcade, Sonic, Build a Jetpack, Pico Checkmate, Trial
-of the Sorcerer, Witchcraft TD, 8 Legs to Love, Motion Rec, Guncho, Pigments, Breakout Hero, Shadows of Dunwich, Wobblepaint,
-Night Ride, Whiplash Taxi Co, Shelled Shinobi, Picokaiju, Harold's Bad Day, Cab Ride, Dinky Kong, Steel Surge, Cattle Crisis,
-Subsurface, Mot's 8-Ball Pool, R-Type, Villager, Starjump, Super Disc Box, Return of the Slimepires, King, Alfonzo's Bowling
-Challenge.
+Ascent, Buns: Bunny Survivor, Oblivion Eve, Kalikan, Pico Driller, Pico Dino, Woodworm, Golf Sunday, Shape of Mind, Air
+Delivery, Marballs 2, Freezing Knights, The Lost Night, Pico Arcade, Sonic, Build a Jetpack, Pico Checkmate, Witchcraft TD, 8
+Legs to Love, Motion Rec, Guncho, Pigments, Breakout Hero, Shadows of Dunwich, Wobblepaint, Night Ride, Whiplash Taxi Co,
+Shelled Shinobi, Picokaiju, Harold's Bad Day, Cab Ride, Dinky Kong, Steel Surge, Cattle Crisis, Subsurface, Mot's 8-Ball
+Pool, R-Type, Villager, Starjump, Super Disc Box, Return of the Slimepires, King, Alfonzo's Bowling Challenge.
