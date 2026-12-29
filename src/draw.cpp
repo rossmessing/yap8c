@@ -206,7 +206,8 @@ int Draw::rectfill(int ax, int ay, int bx, int by, const Ink &k)
             if (ax > x0) span(x0, ax - 1, y, k);
             if (bx < x1 - 1) span(bx + 1, x1 - 1, y, k);
         }
-        return 2048;
+        const int w = std::min(bx, x1 - 1) - std::max(ax, x0) + 1, h = std::min(by, y1 - 1) - std::max(ay, y0) + 1;
+        return even(((x1 - x0) * (y1 - y0) - std::max(w, 0) * std::max(h, 0)) / 8);
     }
     const int w = std::min(bx, x1 - 1) - std::max(ax, x0) + 1;
     ay = std::max(ay, y0);
@@ -215,16 +216,19 @@ int Draw::rectfill(int ax, int ay, int bx, int by, const Ink &k)
     return w > 0 && by >= ay ? even(w * (by - ay + 1) / 8) : 0;
 }
 
-// Half-widths of a circle of radius r, by distance from its middle row.
-static void circle_rows(int r, int *half)
+// Half-widths of a circle of radius r, by distance from its middle row. Returns the time it takes.
+static int circle_rows(int r, int *half)
 {
+    int steps = 0;
     for (int dx = r, dy = 0, err = 0; dx >= dy; ) {
+        steps += dx > dy ? 2 : 1;
         if (dy <= 260) half[dy] = std::max(half[dy], dx);
         if (dx <= 260) half[dx] = std::max(half[dx], dy);
         ++dy;
         if (err < r - 1) err += 1 + 2 * dy;
         else { --dx; err += 1 + 2 * (dy - dx); }
     }
+    return steps;
 }
 
 // Is all that can be seen inside the square inside this circle?
@@ -233,53 +237,57 @@ static bool surrounds(const Draw &d, int x, int y, int r)
     return std::max({x - d.x0, d.x1 - 1 - x, y - d.y0, d.y1 - 1 - y}) * 181 <= r * 128;
 }
 
-int Draw::circ(int x, int y, int r, const Ink &k)
+int Draw::circ(int x, int y, int r, int more, const Ink &k)
 {
-    if (r < 0 || x + r < x0 || x - r >= x1 || y + r < y0 || y - r >= y1 || surrounds(*this, x, y, r)) return 2;
+    const int u = x + more, v = y + more; // the centre of the right and of the lower half
+    if (r < 0 || u + r < x0 || x - r >= x1 || v + r < y0 || y - r >= y1 || surrounds(*this, x, y, r)) return 2;
     int cost = 0, last = 0;
     for (int dx = r, dy = 0, err = 0; dx >= dy; ) {
         cost += 10;
         if (dx - dy < 2) last = dx - dy;
-        dot(x + dx, y + dy, k); dot(x - dx, y + dy, k); dot(x + dx, y - dy, k); dot(x - dx, y - dy, k);
-        dot(x + dy, y + dx, k); dot(x - dy, y + dx, k); dot(x + dy, y - dx, k); dot(x - dy, y - dx, k);
+        dot(u + dx, v + dy, k); dot(x - dx, v + dy, k); dot(u + dx, y - dy, k); dot(x - dx, y - dy, k);
+        dot(u + dy, v + dx, k); dot(x - dy, v + dx, k); dot(u + dy, y - dx, k); dot(x - dy, y - dx, k);
         ++dy;
         if (err < r - 1) err += 1 + 2 * dy;
         else { --dx; err += 1 + 2 * (dy - dx); }
     }
-    return even(cost - (last ? 4 : 10));
+    return even(cost - (last ? 4 : 10) + 4 * more);
 }
 
-int Draw::circfill(int x, int y, int r, const Ink &k)
+int Draw::circfill(int x, int y, int r, int more, const Ink &k)
 {
+    const int u = x + more, v = y + more;
     if (k.invert) {
-        int half[261];
+        int half[261], left = 0; // pixels
         std::fill(half, half + 261, -1);
-        if (r >= 0) circle_rows(std::min(r, 260), half);
+        const int steps = r > 0 ? circle_rows(r, half) : r ? 0 : (half[0] = 0);
+        const bool seen = r >= 0 && u + r >= x0 && x - r < x1 && v + r >= y0 && y - r < y1 && !surrounds(*this, x, y, r);
         for (int py = y0; py < y1; ++py) {
-            const int h = std::abs(py - y) <= 260 ? half[std::abs(py - y)] : -1;
-            if (h < 0) { span(x0, x1 - 1, py, k); continue; }
+            const int from = std::abs(py - (py > y ? v : y)), h = from <= 260 ? half[from] : -1;
+            if (h < 0) { span(x0, x1 - 1, py, k); left += x1 - x0; continue; }
+            left += x1 - x0 - std::max(0, std::min(u + h, x1 - 1) - std::max(x - h, x0) + 1);
             if (x - h > x0) span(x0, x - h - 1, py, k);
-            if (x + h < x1 - 1) span(x + h + 1, x1 - 1, py, k);
+            if (u + h < x1 - 1) span(u + h + 1, x1 - 1, py, k);
         }
-        return 2048;
+        return even(left / 8 + (seen ? steps : 0));
     }
-    if (r < 0 || x + r < x0 || x - r >= x1 || y + r < y0 || y - r >= y1) return 2;
+    if (r < 0 || u + r < x0 || x - r >= x1 || v + r < y0 || y - r >= y1) return 2;
     int pixels = 0, steps = 0;
     auto row = [&](int py, int h) {
-        const int w = std::min(x + h, x1 - 1) - std::max(x - h, x0) + 1;
+        const int w = std::min(u + h, x1 - 1) - std::max(x - h, x0) + 1;
         if (py < y0 || py >= y1 || w <= 0) return;
-        span(x - h, x + h, py, k);
+        span(x - h, u + h, py, k);
         pixels += w;
     };
     for (int dx = r, dy = 0, err = 0; dx >= dy; ) {
         steps += dx > dy ? 2 : 1;
-        row(y + dy, dx);
-        if (dy) row(y - dy, dx);
+        row(v + dy, dx);
+        if (dy || more) row(y - dy, dx);
         const int was = dx, at = dy;
         ++dy;
         if (err < r - 1) err += 1 + 2 * dy;
         else { --dx; err += 1 + 2 * (dy - dx); }
-        if (dx != was && was != at) { row(y + was, at); row(y - was, at); } // widest at this height
+        if (dx != was && was != at) { row(v + was, at); row(y - was, at); } // widest at this height
     }
     return even(pixels / 8 + (surrounds(*this, x, y, r) ? 0 : steps)); // or as cls()
 }
@@ -340,7 +348,8 @@ int Draw::fill_arcs(int l, int t, int r, int u, int a, int b, const Ink &k)
             if (from > x0) span(x0, from - 1, y, k);
             if (to < x1 - 1) span(to + 1, x1 - 1, y, k);
         }
-        else { span(from, to, y, k); area += std::max(0, std::min(to, x1 - 1) - std::max(from, x0) + 1); }
+        else span(from, to, y, k);
+        area += std::max(0, std::min(to, x1 - 1) - std::max(from, x0) + 1);
     }
     return area;
 }
@@ -367,7 +376,9 @@ int Draw::ovalfill(int ax, int ay, int bx, int by, const Ink &k)
     if (!k.invert && (bx < x0 || ax >= x1 || by < y0 || ay >= y1)) return 2;
     const int a = (bx - ax) / 2, b = (by - ay) / 2;
     const int area = fill_arcs(ax + a, ay + b, bx - a, by - b, a, b, k);
-    return k.invert ? 2048 : even(int(area / 8 + .53f * std::hypot(float(bx - ax + 1), float(by - ay + 1))));
+    const bool seen = bx >= x0 && ax < x1 && by >= y0 && ay < y1 && area < (x1 - x0) * (y1 - y0);
+    if (k.invert) return even(int(((x1 - x0) * (y1 - y0) - area) / 8 + (seen ? .53f * std::hypot(float(bx - ax + 1), float(by - ay + 1)) : 0)));
+    return even(int(area / 8 + .53f * std::hypot(float(bx - ax + 1), float(by - ay + 1))));
 }
 
 int Draw::rrect(int x, int y, int w, int h, int r, const Ink &k)
@@ -389,7 +400,7 @@ int Draw::rrectfill(int x, int y, int w, int h, int r, const Ink &k)
     if (r <= 0) return rectfill(x, y, x + w - 1, y + h - 1, k);
     const int a = r + 1;
     const int area = fill_arcs(x + a, y + a, x + w - 1 - a, y + h - 1 - a, a, a, k);
-    return k.invert ? 2048 : even(area / 8 + r);
+    return even((k.invert ? (x1 - x0) * (y1 - y0) - area : area) / 8 + r);
 }
 
 inline void Draw::sprite_dot(int x, int y, int texel)

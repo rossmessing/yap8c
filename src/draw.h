@@ -60,8 +60,9 @@ struct Draw {
     int rectfill(int ax, int ay, int bx, int by, const Ink &k);
     int rrect(int x, int y, int w, int h, int r, const Ink &k);
     int rrectfill(int x, int y, int w, int h, int r, const Ink &k);
-    int circ(int x, int y, int r, const Ink &k);
-    int circfill(int x, int y, int r, const Ink &k);
+    // more: 1 for a circle with one more row and column in the middle
+    int circ(int x, int y, int r, int more, const Ink &k);
+    int circfill(int x, int y, int r, int more, const Ink &k);
     int oval(int ax, int ay, int bx, int by, const Ink &k);
     int ovalfill(int ax, int ay, int bx, int by, const Ink &k);
     int sspr(int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh, bool fx, bool fy);

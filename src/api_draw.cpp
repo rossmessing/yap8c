@@ -64,12 +64,13 @@ template<int (Draw::*SHAPE)(int, int, int, int, int, const Ink &)> static int g_
     return 0;
 }
 
-template<int (Draw::*SHAPE)(int, int, int, const Ink &)> static int g_round(lua_State *L)
+template<int (Draw::*SHAPE)(int, int, int, int, const Ink &)> static int g_round(lua_State *L)
 {
     if (lua_gettop(L) < 2) return 0;
     Draw d(ram());
     const Ink k = ink(L, d, 4);
-    charge(L, (d.*SHAPE)(d.across(integer(L, 1)), d.down(integer(L, 2)), passed(L, 3) ? integer(L, 3) : 4, k));
+    const int more = ram()[0x5f36] & 2 && passed(L, 3) ? bits(L, 3) >> 15 & 1 : 0; // poke(0x5f36,2): halves count
+    charge(L, (d.*SHAPE)(d.across(integer(L, 1)), d.down(integer(L, 2)), passed(L, 3) ? integer(L, 3) : 4, more, k));
     return 0;
 }
 

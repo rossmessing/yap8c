@@ -243,7 +243,7 @@ static int luaB_pairs (lua_State *L) {
 
 
 static int ipairsaux (lua_State *L) {
-  int i = luaL_checkint(L, 2);
+  int i = lua_type(L, 2) == LUA_TNUMBER ? lua_tointeger(L, 2) : 0;  /* yap8c: carts can call it as 'inext' */
   luaL_checktype(L, 1, LUA_TTABLE);
   i++;  /* next value */
   lua_pushinteger(L, i);
@@ -441,6 +441,7 @@ static const luaL_Reg base_funcs[] = {
   {"dofile", luaB_dofile},
   {"error", luaB_error},
   {"getmetatable", luaB_getmetatable},
+  {"inext", ipairsaux},
   {"ipairs", luaB_ipairs},
   {"loadfile", luaB_loadfile},
   {"load", luaB_load},
