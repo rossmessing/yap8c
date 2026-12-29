@@ -35,7 +35,8 @@ static int g_pset(lua_State *L)
     Draw d(ram());
     const Ink k = ink(L, d, 3);
     d.dot(d.across(integer(L, 1)), d.down(integer(L, 2)), k);
-    return 0;
+    lua_pushinteger(L, 0); // as PICO-8 does
+    return 1;
 }
 
 static int g_pget(lua_State *L)
@@ -44,7 +45,9 @@ static int g_pget(lua_State *L)
     const Draw d(ram());
     const int x = d.across(integer(L, 1)), y = d.down(integer(L, 2));
     const bool in = !((x | y) & ~127);
-    lua_pushinteger(L, in ? d.screen[y * 64 + x / 2] >> (x & 1) * 4 & 15 : ram()[0x5f36] & 0x10 ? ram()[0x5f5b] : 0);
+    // Outside the clip area it sees black, and beyond the screen what 0x5f5b says.
+    if (in && (x < d.x0 || x >= d.x1 || y < d.y0 || y >= d.y1)) lua_pushinteger(L, 0);
+    else lua_pushinteger(L, in ? d.screen[y * 64 + x / 2] >> (x & 1) * 4 & 15 : ram()[0x5f36] & 0x10 ? ram()[0x5f5b] : 0);
     return 1;
 }
 
@@ -53,7 +56,9 @@ template<int (Draw::*SHAPE)(int, int, int, int, const Ink &)> static int g_box(l
     Draw d(ram());
     const Ink k = ink(L, d, 5);
     charge(L, (d.*SHAPE)(d.across(integer(L, 1)), d.down(integer(L, 2)), d.across(integer(L, 3)), d.down(integer(L, 4)), k));
-    return 0;
+    if (SHAPE != &Draw::rect && SHAPE != &Draw::rectfill) return 0;
+    lua_pushinteger(L, 0); // as PICO-8 does
+    return 1;
 }
 
 template<int (Draw::*SHAPE)(int, int, int, int, int, const Ink &)> static int g_rounded(lua_State *L)
@@ -84,14 +89,14 @@ static int g_line(lua_State *L)
     Ink k;
     if (!passed(L, 2)) { // line() or line(colour): start again somewhere else
         ink(L, d, 1);
-        r[0x5f35] |= 1;
+        r[0x5f35] = 1;
         return 0;
     }
     if (!passed(L, 4)) {
         ax = get(0x5f3c); ay = get(0x5f3e); bx = integer(L, 1); by = integer(L, 2);
         k = ink(L, d, 3);
         if (r[0x5f35] & 1) {
-            r[0x5f35] &= ~1;
+            r[0x5f35] = 0;
             put(0x5f3c, bx); put(0x5f3e, by);
             return 0;
         }
@@ -99,7 +104,7 @@ static int g_line(lua_State *L)
     else {
         ax = integer(L, 1); ay = integer(L, 2); bx = integer(L, 3); by = integer(L, 4);
         k = ink(L, d, 5);
-        r[0x5f35] &= ~1;
+        r[0x5f35] = 0;
     }
     put(0x5f3c, bx);
     put(0x5f3e, by);
@@ -144,8 +149,16 @@ static int g_map(lua_State *L)
 static int g_tline(lua_State *L)
 {
     Draw d(ram());
+    if (!passed(L, 2)) { // tline(n): how many bits of the map position are for less than a pixel. 0 and less are 13
+        int &bits = core().tline_bits;
+        const int was = bits;
+        if (given(L, 1)) bits = integer(L, 1) ? integer(L, 1) : 13;
+        lua_pushinteger(L, was);
+        return 1;
+    }
+    const int fine = core().tline_bits;
     charge(L, d.tline(d.across(integer(L, 1)), d.down(integer(L, 2)), d.across(integer(L, 3)), d.down(integer(L, 4)),
-                      bits(L, 5), bits(L, 6), passed(L, 7) ? bits(L, 7) : 0x2000, bits(L, 8), integer(L, 9)));
+                      bits(L, 5), bits(L, 6), passed(L, 7) ? bits(L, 7) : 0x2000, bits(L, 8), integer(L, 9), fine < 0 ? 13 : fine & 31));
     return 0;
 }
 
@@ -163,7 +176,7 @@ static int g_mset(lua_State *L)
     const Draw d(ram());
     const int x = integer(L, 1), y = integer(L, 2);
     const int at = x >= 0 && y >= 0 && x < d.map_width() && y < d.map_height() ? d.map_cell(x, y) : -1;
-    if (at >= 0) ram()[at] = uint8_t(integer(L, 3));
+    if (at >= 0) ram()[at] = ram()[yap8c_where(ram(), unsigned(at))] = uint8_t(integer(L, 3)); // with moved sprites, there too
     return 0;
 }
 
@@ -563,7 +576,8 @@ static int s_extcmd(lua_State *L)
     if (s && !std::strcmp(s, "reset")) return ask(L, RESTART);
     if (s && !std::strcmp(s, "breadcrumb") && core().crumb[0]) return ask(L, BACK);
     if (s && !std::strcmp(s, "pause")) core().paused = 1;
-    return 0;
+    lua_pushnil(L);
+    return 1;
 }
 
 static int s_reset(lua_State *) // all but the cursor
@@ -624,6 +638,12 @@ static int s_serial(lua_State *L) // only 0x808, audio, has something at the oth
 
 static int s_nothing(lua_State *) { return 0; }
 
+// What PICO-8's own programs use is there for carts too, mostly to no effect. A cart that calls one shouldn't stop.
+static int s_type(lua_State *L) { luaL_checkany(L, 1); lua_pushstring(L, luaL_typename(L, 1)); return 1; }
+static int s_map_display(lua_State *L) { lua_pushboolean(L, integer(L, 1) == 0); return 1; } // one screen
+static int s_no_files(lua_State *L) { lua_newtable(L); return 1; }
+static int s_no_score(lua_State *L) { lua_pushinteger(L, 0); lua_pushnil(L); return 2; }
+
 static int s_stat(lua_State *L)
 {
     charge(L, 32);
@@ -673,6 +693,18 @@ static int s_stat(lua_State *L)
     case 100: if (c.crumb[0]) lua_pushstring(L, c.crumb); else lua_pushnil(L); break;
     case 101: lua_pushnil(L); break;
     case 124: lua_pushliteral(L, "/"); break;
+    case 11: lua_pushinteger(L, 1); break; // displays
+    // Where PICO-8's pause menu would be: left, top, right, bottom
+    case 12: lua_pushinteger(L, 23); break;
+    case 14: lua_pushinteger(L, 104); break;
+    case 13: case 15: {
+        int items = 0;
+        for (int i = 1; i <= 5; ++i) items += c.menu[i][0] != 0;
+        lua_pushinteger(L, n == 13 ? 39 - 4 * items : 88 + 4 * items);
+        break;
+    }
+    case 64: case 65: case 66: case 67: case 68: case 69: case 70: case 71: return 0;
+    case 104: case 122: lua_pushboolean(L, 0); break;
     default: lua_pushinteger(L, 0);
     }
     return 1;
@@ -775,6 +807,13 @@ static const luaL_Reg functions[] = {
     {"time", s_time}, {"t", s_time}, {"stat", s_stat}, {"flip", s_flip}, {"_set_fps", s_set_fps},
     {"sfx", s_sfx}, {"music", s_music}, {"serial", s_serial},
     {"holdframe", s_nothing}, {"trace", s_trace}, {"_update_buttons", s_nothing}, {"_startframe", s_nothing}, {"_set_mainloop_exists", s_nothing},
+    {"__flip", s_flip}, {"__trace", s_trace}, {"__type", s_type}, {"_map_display", s_map_display}, {"ls", s_no_files}, {"dir", s_no_files},
+    {"scoresub", s_no_score}, {"set_draw_slice", s_nothing}, {"_mark_cpu", s_nothing}, {"_menuitem", s_nothing},
+    {"_get_menu_item_selected", s_nothing}, {"_update_framerate", s_nothing}, {"backup", s_nothing}, {"cd", s_nothing},
+    {"exit", s_nothing}, {"export", s_nothing}, {"folder", s_nothing}, {"help", s_nothing}, {"import", s_nothing},
+    {"info", s_nothing}, {"install_demos", s_nothing}, {"install_games", s_nothing}, {"keyconfig", s_nothing},
+    {"login", s_nothing}, {"mkdir", s_nothing}, {"reboot", s_nothing}, {"save", s_nothing}, {"shutdown", s_nothing},
+    {"splore", s_nothing},
     {nullptr, nullptr}
 };
 

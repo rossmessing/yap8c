@@ -42,6 +42,7 @@ struct Core {
     int64_t clock;        // the real time, in seconds since 1970
     int32_t zone;         // seconds to add for the local time
     uint32_t seed;        // what the random numbers of the next cart are made from
+    int32_t tline_bits;   // tline(n): bits of a map position that are for less than a pixel
     uint32_t request;     // what the cart asked the machine to do
     uint32_t saving;      // cartdata() was called, with this name
     char save_name[65];

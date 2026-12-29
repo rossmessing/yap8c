@@ -67,7 +67,7 @@ struct Draw {
     int ovalfill(int ax, int ay, int bx, int by, const Ink &k);
     int sspr(int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh, bool fx, bool fy);
     int map(int cx, int cy, int sx, int sy, int cw, int ch, int layers);
-    int tline(int ax, int ay, int bx, int by, int32_t mx, int32_t my, int32_t mdx, int32_t mdy, int layers);
+    int tline(int ax, int ay, int bx, int by, int32_t mx, int32_t my, int32_t mdx, int32_t mdy, int layers, int bits = 13);
     int cls(int colour);
 
     int map_width() const { return ram[0x5f57] ? ram[0x5f57] : 256; }

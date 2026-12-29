@@ -250,7 +250,8 @@ template<int SIZE> static int m_poke(lua_State *L)
         if ((at & 0xffff) - 0x5f20 < 8) wrote(ram, int(at & 0xffff), SIZE);
         for (int b = 0; b < SIZE; ++b) ram[yap8c_where(ram, at++)] = uint8_t(v >> 8 * b);
     }
-    return 0;
+    lua_pushinteger(L, 0);
+    return 1;
 }
 
 static int m_memcpy(lua_State *L)

@@ -1,10 +1,10 @@
 #!/bin/bash
 # Builds yap8c and runs every check that needs no new answers from PICO-8, in about a minute: check.sh [NAME...]
-# NAME is one or more of: tests probes draw costs sound carts twins games pace fuzz boxed. A check without stored answers is
+# NAME is one or more of: tests probes sweep draw costs sound carts twins games pace fuzz boxed. A check without stored answers is
 # reported as NOT CHECKED, never as passed. The full output of each is in build/check/NAME.txt.
 cd "$(dirname "$0")/.." || exit 1
 O=build/check; mkdir -p $O
-all="tests probes draw costs sound carts twins games pace fuzz boxed"
+all="tests probes sweep draw costs sound carts twins games pace fuzz boxed"
 [ $# -gt 0 ] || set -- $all
 for n in "$@"; do [[ " $all " == *" $n "* ]] || { echo "no check called $n. There are: $all"; exit 1; }; done
 [ -f build/CMakeCache.txt ] || cmake -S . -B build > $O/build.txt
@@ -16,6 +16,7 @@ one() {
     case $1 in
         tests) ctest --test-dir build -j4 --output-on-failure;;
         probes) tools/check_probes.sh;;
+        sweep) tools/sweep.sh;;
         draw) tools/check_draw.sh;;
         costs) tools/check_costs.sh;;
         sound) tools/check_sound.sh;;

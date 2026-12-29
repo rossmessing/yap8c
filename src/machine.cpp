@@ -256,6 +256,7 @@ bool Machine::load(const Cart &cart, const std::string &param, const std::string
     if (!own_clock && next) seed = next; // two players online go on from the same one
     if (seed) seed_random(c, seed = seed * 1664525u + 1013904223u);
     c.seed = seed;
+    c.tline_bits = 13;
     std::snprintf(c.name, sizeof(c.name), "%s", cart.name.c_str());
     std::snprintf(c.param, sizeof(c.param), "%s", param.c_str());
     std::snprintf(c.crumb, sizeof(c.crumb), "%s", crumb.c_str());

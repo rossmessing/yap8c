@@ -32,7 +32,14 @@ struct Printer : TextState {
     int left() const { return int(end - p); }
     int hex(int n) { int v = 0; while (n--) v = v * 16 + value(next()); return v; }
     int paint(int c) const { return d.ram[0x5f00 + (c & 15)] & 15; }
-    void plot(int px, int py, int c) { if (px >= d.x0 && px < d.x1 && py >= d.y0 && py < d.y1) d.raw(px, py, paint(c)); }
+    bool shown(int px, int py) const { return px >= d.x0 && px < d.x1 && py >= d.y0 && py < d.y1; }
+    // Letters and their outlines take no notice of bitplanes. The background and the underline do.
+    void plot(int px, int py, int c)
+    {
+        if (!shown(px, py)) return;
+        uint8_t &b = d.screen[py * 64 + (px >> 1)];
+        b = px & 1 ? uint8_t((b & 0x0f) | paint(c) << 4) : uint8_t((b & 0xf0) | paint(c));
+    }
 
     int width(uint8_t c) const
     {
@@ -50,9 +57,17 @@ struct Printer : TextState {
     {
         if (by <= 0) return;
         y -= by;
-        by = std::min(by, 128);
-        std::memmove(d.screen, d.screen + by * 64, size_t(128 - by) * 64);
-        std::memset(d.screen + (128 - by) * 64, 0, size_t(by) * 64);
+        // Only the clip area scrolls. What comes in from below may be from outside it.
+        for (int j = d.y0; j < d.y1; ++j) {
+            uint8_t *to = d.screen + j * 64;
+            const uint8_t *from = to + by * 64;
+            const bool black = by > 127 - j;
+            if (d.x0 == 0 && d.x1 == 128) { if (black) std::memset(to, 0, 64); else std::memcpy(to, from, 64); continue; }
+            for (int i = d.x0; i < d.x1; ++i) {
+                const uint8_t half = i & 1 ? 0xf0 : 0x0f;
+                to[i >> 1] = uint8_t((to[i >> 1] & ~half) | (black ? 0 : from[i >> 1] & half));
+            }
+        }
         cost += 0x20000; // however far
         work += 0x20000 >> 8; // so that the cost stays below 1 << 31
     }
@@ -60,7 +75,7 @@ struct Printer : TextState {
     void glyph(const uint8_t *bits, int w, int h, int gw, int gh, bool pad, int dy)
     {
         const int sx = wide() ? 2 : 1, sy = tall() ? 2 : 1;
-        if (!placed && !(d.ram[0x5f36] & 0x40)) scroll(y - d.camy + h * sy - 128);
+        if (!placed && !(d.ram[0x5f36] & 0x40)) scroll(y - d.camy + oy + h * sy - 128);
         // Unlike shapes, text whose position has wrapped round is not brought back by the camera.
         const int bx = x + int16_t(-d.camx) + ox, by = y + int16_t(-d.camy) + oy + dy;
         auto on = [&](int i, int j) { return i >= 0 && j >= 0 && i < gw && j < gh && bits[j] >> i & 1; };
@@ -69,8 +84,8 @@ struct Printer : TextState {
         // fillp() shows in the background and the underline. Its gaps are colour 0, or clear.
         auto patterned = [&](int px, int py, int c) {
             const int bit = 15 - (px & 3) - 4 * (py & 3);
-            if (!((d.ram[0x5f31] | d.ram[0x5f32] << 8) >> bit & 1)) plot(px, py, c);
-            else if (!(d.ram[0x5f33] & 1)) plot(px, py, 0);
+            const bool gap = (d.ram[0x5f31] | d.ram[0x5f32] << 8) >> bit & 1;
+            if (shown(px, py) && !(gap && d.ram[0x5f33] & 1)) d.raw(px, py, paint(gap ? 0 : c));
         };
         // The background goes first, then the outline, then the letter, or all around it when inverted.
         const bool box = st.solid || st.invert;
@@ -78,6 +93,7 @@ struct Printer : TextState {
         auto ink = [&](int px, int py) {
             if (px < from * sx || py < from * sy || px >= w * sx || py >= high * sy) return false;
             const int i = (px + sx) / sx - 1, j = (py + sy) / sy - 1;
+            if (st.invert && i >= 8) return false;
             return (on(i, j) && !gap(px - i * sx, py - j * sy)) != st.invert;
         };
         auto each = [&](auto &&f) {
@@ -193,6 +209,7 @@ struct Printer : TextState {
         const bool on = c != '-';
         if (!on) c = next();
         switch (c) {
+        case 0: ending = false; p = end; break;
         case 'w': st.wide = on; break;
         case 't': st.tall = on; break;
         case '=': st.stripe = on; break;
@@ -302,7 +319,7 @@ struct Printer : TextState {
         }
         case 12: { const int v = value(next()); fg = v; d.ram[0x5f25] = uint8_t(v); break; }
         case 13: x = homex; break;
-        case 14: st.custom = true; cw = ch = 0; break;
+        case 14: st.custom = true; cw = ch = ox = oy = 0; break;
         case 15: st.custom = false; cw = ch = 0; break;
         default: character(c); wait += slow;
         }
@@ -340,13 +357,13 @@ void Draw::begin_text(TextState &t, bool placed, int32_t px, int32_t py)
         t.st.invert = a[0] & 32;
         t.st.stripe = a[0] & 64;
         t.st.custom = a[0] & 128;
-        t.cw = a[1] & 15;
-        t.ch = a[1] >> 4;
-        t.cw2 = a[2] & 15;
-        t.tab = a[2] >> 4 ? (a[2] >> 4) * 4 : 0;
-        t.ox = a[3] & 15;
-        t.oy = a[3] >> 4;
     }
+    t.cw = a[1] & 15; // these count whatever the lowest bit above says
+    t.ch = a[1] >> 4;
+    t.cw2 = a[2] & 15;
+    t.tab = a[2] >> 4 ? ((a[2] >> 4) + 1) * 4 : 0;
+    t.ox = a[3] & 15;
+    t.oy = a[3] >> 4;
     if (ram[0x5f36] & 0x80) t.wrap = 128;
     t.top = t.y;
     t.far = t.x;

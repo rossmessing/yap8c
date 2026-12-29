@@ -447,7 +447,7 @@ int Draw::map_height() const
 }
 
 // Where a cell is, or -1. Maps that start at 0x2000 go on at 0x1000, the lower half of the sprite sheet. Ones that start
-// there end with it. (In PICO-8, peek() can't see what mset() writes to those; here it can.)
+// there end with it, also when 0x5f54 points the sprites elsewhere. (In PICO-8, peek() can't see what mset() writes to those; here it can.)
 int Draw::map_cell(int x, int y) const
 {
     int page = ram[0x5f56], at = y * map_width() + x;
@@ -457,7 +457,7 @@ int Draw::map_cell(int x, int y) const
     const int end = page < 0x20 ? 0x2000 : 0x4000;
     at += page * 256;
     if (at >= end) return -1;
-    return int(yap8c_where(ram, unsigned(at >= 0x3000 ? at - 0x2000 : at)));
+    return at >= 0x3000 ? at - 0x2000 : at;
 }
 
 int Draw::map_get(int x, int y) const
@@ -470,13 +470,15 @@ int Draw::map(int cx, int cy, int sx, int sy, int cw, int ch, int layers)
 {
     const int mw = map_width(), mh = map_height();
     const bool zero = ram[0x5f36] & 8;
+    const int outside = ram[0x5f36] & 0x10 ? ram[0x5f5a] : 0; // cells beyond the map
     int cost = 0;
     // First and last cells that touch the clip rectangle
-    const int i0 = std::max(std::max(0, -cx), (x0 - sx) >> 3), i1 = std::min(std::min(cw, mw - cx), (x1 - 1 - sx + 8) >> 3);
-    const int j0 = std::max(std::max(0, -cy), (y0 - sy) >> 3), j1 = std::min(std::min(ch, mh - cy), (y1 - 1 - sy + 8) >> 3);
+    const int i0 = std::max(0, (x0 - sx) >> 3), i1 = std::min(cw, (x1 - 1 - sx + 8) >> 3);
+    const int j0 = std::max(0, (y0 - sy) >> 3), j1 = std::min(ch, (y1 - 1 - sy + 8) >> 3);
     for (int j = j0; j < j1; ++j)
         for (int i = i0; i < i1; ++i) {
-            const int n = map_get(cx + i, cy + j);
+            const int mx = cx + i, my = cy + j;
+            const int n = mx >= 0 && my >= 0 && mx < mw && my < mh ? map_get(mx, my) : outside;
             if ((!n && !zero) || (layers && !(ram[0x3000 + n] & layers))) continue;
             const int dx = sx + i * 8, dy = sy + j * 8;
             const int ax = std::max(dx, x0), bx = std::min(dx + 8, x1), ay = std::max(dy, y0), by = std::min(dy + 8, y1);
@@ -490,7 +492,7 @@ int Draw::map(int cx, int cy, int sx, int sy, int cw, int ch, int layers)
     return std::max(cost, 2);
 }
 
-int Draw::tline(int ax, int ay, int bx, int by, int32_t mx, int32_t my, int32_t mdx, int32_t mdy, int layers)
+int Draw::tline(int ax, int ay, int bx, int by, int32_t mx, int32_t my, int32_t mdx, int32_t mdy, int layers, int bits)
 {
     const bool flat = std::abs(bx - ax) >= std::abs(by - ay);
     const int step = flat ? (ax <= bx ? 1 : -1) : (ay <= by ? 1 : -1);
@@ -501,7 +503,9 @@ int Draw::tline(int ax, int ay, int bx, int by, int32_t mx, int32_t my, int32_t 
     const int first = std::min(std::max(from, lo), hi), last = std::min(std::max(to, lo), hi);
     const int mw = map_width(), mh = map_height();
     const bool zero = ram[0x5f36] & 8;
-    const uint32_t loopx = uint32_t(ram[0x5f38] ? ram[0x5f38] : 256) << 16, loopy = uint32_t(ram[0x5f39] ? ram[0x5f39] : 256) << 16;
+    const int outside = ram[0x5f36] & 0x10 ? ram[0x5f5a] : 0; // cells beyond the map
+    // A mask, so sizes other than powers of two skip cells
+    const int loopx = (ram[0x5f38] ? ram[0x5f38] : 256) - 1, loopy = (ram[0x5f39] ? ram[0x5f39] : 256) - 1, cell = (bits + 3) & 31;
     uint32_t u = uint32_t(mx) + uint32_t(mdx) * uint32_t(std::abs(first - from));
     uint32_t v = uint32_t(my) + uint32_t(mdy) * uint32_t(std::abs(first - from));
     const int64_t edge = int64_t(flat ? y0 : x0) * 65536;
@@ -511,11 +515,10 @@ int Draw::tline(int ax, int ay, int bx, int by, int32_t mx, int32_t my, int32_t 
         const int x = flat ? a : b, y = flat ? b : a;
         if (x >= x0 && x < x1 && y >= y0 && y < y1 && b_at.at(a) != edge) { // as in line
             ++n;
-            const uint32_t uu = u % loopx, vv = v % loopy;
-            const int cx = int(uu >> 16) + ram[0x5f3a], cy = int(vv >> 16) + ram[0x5f3b];
-            const int s = cx < mw && cy < mh ? map_get(cx, cy) : 0;
+            const int cx = (int32_t(u) >> cell & loopx) + ram[0x5f3a], cy = (int32_t(v) >> cell & loopy) + ram[0x5f3b];
+            const int s = cx < mw && cy < mh ? map_get(cx, cy) : outside;
             if ((s || zero) && (!layers || ram[0x3000 + s] & layers))
-                sprite_dot(x, y, sheet_get((s & 15) * 8 + int(uu >> 13 & 7), (s >> 4) * 8 + int(vv >> 13 & 7)));
+                sprite_dot(x, y, sheet_get((s & 15) * 8 + int(u >> bits & 7), (s >> 4) * 8 + int(v >> bits & 7)));
         }
         if (a == last) break;
     }
