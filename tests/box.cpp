@@ -13,12 +13,13 @@ static const std::string CART = "pico-8 cartridge // http://www.pico-8.com\nvers
 static std::vector<std::string> s_read;
 static int s_asked;
 
-static std::unique_ptr<Box> device(uint8_t secret, const std::string &cart = CART) // there is only one box, so the one before has to be gone
+static std::unique_ptr<Box> device(uint8_t secret, const std::string &cart = CART, bool own_clock = true) // there is only one box, so the one before has to be gone
 {
     auto b = std::make_unique<Box>();
     if (secret) b->secret = [secret](uint8_t *bytes) { ++s_asked; std::memset(bytes, secret, Stamp::SECRET); return true; };
     b->read = [](const std::string &name, std::string &) { s_read.push_back(name); return false; };
     b->seed = 1;
+    b->own_clock = own_clock;
     CHECK(b->open("test.p8", cart));
     CHECK(!b->checked());
     return b;
@@ -81,8 +82,10 @@ int main()
     b->own_clock = true; b->reset(); CHECK(!b->checked());
 
     // Two players have different secrets, and the same states
-    b.reset(); b = device(9); run(*b, 60);
-    CHECK(state(*b, Proof::NONE) == online);
+    b.reset(); b = device(8, CART, false); run(*b, 60);
+    const std::string first = state(*b, Proof::NONE);
+    b.reset(); b = device(9, CART, false); run(*b, 60);
+    CHECK(state(*b, Proof::NONE) == first);
     // Without a secret nothing is trusted, and everything works
     b.reset(); b = device(0); run(*b, 60);
     CHECK(load(*b, state(*b)) && b->checked());
