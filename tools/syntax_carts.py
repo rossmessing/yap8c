@@ -170,6 +170,15 @@ for i=1,0 do p(1) end p(2) for i=1,3,0 do p(i) break end
 for i="1",2 do p(i) end
 local function f() return 1,2 end p(f()) p((f())) local t={f(),f()} p(#t)
 p(t) p(time) x=1 p(x) x=nil p(x)
+if(true) for i=1,3 do if(i==2) p(i) end p(7)
+if(false) for i=1,3 do if(i==2) p(i) end p(7)
+if(true) for i=1,3 do if(i==2) p(i) else p(5) end
+if(true) if true then p(3) if(false) p(4) end p(5)
+if(true) local f=function() if(true) p(3) end f()
+if(true) do if(true) p(1) end if(true) p(2)
+if(false) do if(true) p(1) end ?"x"
+if(true) repeat local i=1 if(i==1) p(1) until true p(2)
+local i=0 while(i<2) i+=1 for j=1,2 do if(j==2) p(j) end
 '''
 JOIN = ('if(true)\n', 'local i=0 while (i<3) i+=1\n', 'goto c\n', 'if (i==2) break\n', 'if(not k) return 1,2\n', 'if(v==2)del(t,v)\n', 'p"a\\\n', 'p([[a\n', '#include', 'p(1) \\\n')
 HEAD = "pico-8 cartridge // http://www.pico-8.com\nversion 42\n__lua__\n"

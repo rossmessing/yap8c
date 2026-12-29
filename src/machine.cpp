@@ -66,7 +66,7 @@ struct Header {
 static uint32_t layout()
 {
     // The first number is a revision: raise it when saved tables or fields change their meaning.
-    const uint32_t sizes[] = {17, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
+    const uint32_t sizes[] = {18, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
                               sizeof(TValue), sizeof(Node), sizeof(Proto), sizeof(CallInfo), OP_EXTRAARG,
                               // sizes alone can stay the same when a field is added
                               offsetof(Core, ticks), offsetof(Core, looped), offsetof(Core, saving), offsetof(Core, held), offsetof(Core, clock), offsetof(Core, mouse_x), offsetof(Core, name),
@@ -257,6 +257,7 @@ bool Machine::load(const Cart &cart, const std::string &param, const std::string
     if (seed) seed_random(c, seed = seed * 1664525u + 1013904223u);
     c.seed = seed;
     c.tline_bits = 13;
+    c.quit = 0;
     std::snprintf(c.name, sizeof(c.name), "%s", cart.name.c_str());
     std::snprintf(c.param, sizeof(c.param), "%s", param.c_str());
     std::snprintf(c.crumb, sizeof(c.crumb), "%s", crumb.c_str());
@@ -434,11 +435,22 @@ void Machine::sample(bool clock)
     if (c.pending[0] & 64) c.menu_due = 1;
     std::memcpy(c.buttons, c.pending, 8);
     if (seen) seen(c.buttons);
+    // How long the first repeat takes is settled when the button goes down, and each repeat settles the next. 255 holds the count,
+    // and a button that goes down meanwhile gets 256.
+    const bool still = c.ram[0x5f5c] == 255;
+    const uint32_t delay = (still ? 256 : c.ram[0x5f5c] ? c.ram[0x5f5c] : 15) * (c.fps == 60 ? 2u : 1u), rate = (c.ram[0x5f5d] ? c.ram[0x5f5d] : 4) * (c.fps == 60 ? 2u : 1u);
     for (int p = 0; p < 8; ++p) {
         c.pending[p] = c.input[p] & ~c.stale[p] & 0xbf;
         c.ram[0x5f4c + p] = c.buttons[p];
         // Where the clock stands still, btnp keeps its answer until the next update.
-        if (clock) for (int b = 0; b < 8; ++b) c.held[p][b] = c.buttons[p] >> b & 1 ? c.held[p][b] + 1 : 0;
+        if (clock) for (int b = 0; b < 8; ++b) {
+            uint32_t &h = c.held[p][b];
+            if (!(c.buttons[p] >> b & 1)) h = 0;
+            else if (!h) h = delay << 1 | 1;
+            else if (still) h &= ~1u;
+            else if (h < 4) h = rate << 1 | 1;
+            else h = ((h >> 1) - 1) << 1;
+        }
     }
 }
 

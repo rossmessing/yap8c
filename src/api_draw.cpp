@@ -431,19 +431,10 @@ static int s_printh(lua_State *L)
 
 // ---- input ----
 
-static bool repeats(uint32_t n)
-{
-    if (!n--) return false;
-    const uint32_t twice = core().fps == 60 ? 2 : 1;
-    const uint32_t delay = ram()[0x5f5c] ? ram()[0x5f5c] : 15, rate = ram()[0x5f5d] ? ram()[0x5f5d] : 4;
-    if (!n) return true;
-    return delay != 255 && n >= delay * twice && (n - delay * twice) % (rate * twice) == 0;
-}
-
 template<bool FRESH> static int i_btn(lua_State *L)
 {
     const Core &c = core();
-    auto down = [&](int p, int b) { return FRESH ? repeats(c.held[p][b]) : bool(c.buttons[p] >> b & 1); };
+    auto down = [&](int p, int b) { return FRESH ? c.held[p][b] & 1 : bool(c.buttons[p] >> b & 1); };
     if (!given(L, 1)) {
         int v = 0;
         for (int p = 0; p < 2; ++p) for (int b = 0; b < 6; ++b) v |= down(p, b) << (p * 8 + b);
@@ -574,6 +565,7 @@ static int s_extcmd(lua_State *L)
 {
     const char *s = lua_tostring(L, 1);
     if (s && !std::strcmp(s, "reset")) return ask(L, RESTART);
+    if (s && !std::strcmp(s, "shutdown")) { core().quit = 1; return ask(L, STOP); }
     if (s && !std::strcmp(s, "breadcrumb") && core().crumb[0]) return ask(L, BACK);
     if (s && !std::strcmp(s, "pause")) core().paused = 1;
     lua_pushnil(L);

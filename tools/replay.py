@@ -81,7 +81,7 @@ def wrap(cart, play, to, large=False, count=False):
         shim = 'srand"0x%04x.%04x" printh"start playing" ' % (seed >> 16, seed & 0xffff)
         # f("text") and f"text" are the same program, and the second is a token less. That makes room in full carts.
         head, mark, rest = text.partition(b"__lua__\n"); lua, gfx, data = rest.partition(b"\n__gfx__")
-        if large >= 2: lua = re.sub(rb"""(?<![\w.:])(?!(?:if|and|or|not|return|while|until|in|elseif)\b)(\w+)\(("[^"\\\n]*")\)""", rb"\1\2", lua, count=40)
+        if large >= 2: lua = b"".join(re.sub(rb"""(?<![\w.:])(?!(?:if|and|or|not|return|while|until|in|elseif)\b)(\w+)\(("[^"\\\n]*")\)""", rb"\1\2", part) if n % 2 == 0 else part for n, part in enumerate(re.split(rb"(\[\[.*?\]\])", lua, flags=re.S))) # not in [[texts]], which a game may read itself
         if large == 3: lua = re.sub(rb"""(?m)^[ \t]*(?:sfx|music)(?:\([^()\n]*\)|"[^"\n]*")[ \t]*$""", b"", lua, count=6) # still full: do without a sound or two, in both
         if count: lua = re.sub(rb"function\s+_update(?:60)?\(\)|\b_update(?:60)?\s*=\s*function\(\)", rb'\g<0> printh"u " ', lua)
         text = head + mark + lua + gfx + data

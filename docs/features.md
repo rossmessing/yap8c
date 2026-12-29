@@ -21,6 +21,9 @@ and `tests/ref/mapmore.p8` against it, and read its [changelog](https://www.lexa
 | 0x5f38, 0x5f39 | The size of the map that `tline` repeats, as a mask: 12 means bits 8, 2 and 1 of 11 |
 | 0x5f54 | Points the sprites elsewhere. The lower half of the map is still read from 0x1000 |
 | 0x5f58 to 0x5f5b | How text looks to begin with. The first has a switch (bit 0), the sizes and offsets in the others always count |
+| 0x5f5c, 0x5f5d (how held buttons repeat) | The wait is settled when the button goes down, and each repeat settles the next. A change counts from then on. 255 in the first holds the count |
+| A one-line `if` in a block in a one-line `if` | `if (a) for i=1,3 do if (b) f() end`: the inner one ends at the `end`, the outer one with the line |
+| `extcmd("shutdown")` | Closes the game |
 | `stat(12)` to `stat(15)` | Where the pause menu is |
 | `poke`, `pset`, `rect`, `rectfill` | Give 0 back |
 | `__flip __trace __type _map_display ls dir scoresub` | Answer as in PICO-8 on one screen without files |
@@ -42,9 +45,9 @@ and `tests/ref/mapmore.p8` against it, and read its [changelog](https://www.lexa
 From the players' [Top 200](https://nerdyteachers.com/PICO-8/Games/Top200/), these of the first 104 have never been through our
 checks, by rank. Carts have to be downloaded by hand: Lexaloffle's terms rule out scripts.
 
-Picohot, Ascent, Buns: Bunny Survivor, Picoware, Oblivion Eve, Marble Merger, Kalikan, Pico World Race, Pico Driller, Into Ruins,
-Pico Dino, Woodworm, Praxis Fighter X, Golf Sunday, Shape of Mind, Air Delivery, Marballs 2, Freezing Knights, The Lost Night,
-Pico Arcade, Sonic, Build a Jetpack, Pico Checkmate, Trial of the Sorcerer, Witchcraft TD, 8 Legs to Love, Motion Rec, Guncho,
-X-Wing vs. Tie Fighter, Pigments, Breakout Hero, Shadows of Dunwich, Driftmania, Wobblepaint, Night Ride, Whiplash Taxi Co,
-Shelled Shinobi, Picokaiju, Harold's Bad Day, Cab Ride, Dinky Kong, Steel Surge, Cattle Crisis, Subsurface, Mot's 8-Ball Pool,
-R-Type, Villager, Starjump, Super Disc Box, Return of the Slimepires, King, Slipways, Alfonzo's Bowling Challenge.
+Ascent, Buns: Bunny Survivor, Oblivion Eve, Kalikan, Pico Driller, Into Ruins, Pico Dino, Woodworm, Golf Sunday, Shape of
+Mind, Air Delivery, Marballs 2, Freezing Knights, The Lost Night, Pico Arcade, Sonic, Build a Jetpack, Pico Checkmate, Trial
+of the Sorcerer, Witchcraft TD, 8 Legs to Love, Motion Rec, Guncho, Pigments, Breakout Hero, Shadows of Dunwich, Wobblepaint,
+Night Ride, Whiplash Taxi Co, Shelled Shinobi, Picokaiju, Harold's Bad Day, Cab Ride, Dinky Kong, Steel Surge, Cattle Crisis,
+Subsurface, Mot's 8-Ball Pool, R-Type, Villager, Starjump, Super Disc Box, Return of the Slimepires, King, Alfonzo's Bowling
+Challenge.

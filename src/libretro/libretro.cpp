@@ -502,6 +502,10 @@ void retro_run()
     int16_t both[2 * (sizeof c.heard / sizeof *c.heard)]; // left and right
     for (uint32_t i = 0; i < c.heard_count; ++i) both[i * 2] = both[i * 2 + 1] = c.heard[i];
     s_audio(both, c.heard_count);
+    if (c.quit) { // "Quit" in a game's own menu. Not online, where this moment may still be taken back: there the game stops
+        c.quit = 0;
+        if (s_machine->own_clock) s_env(RETRO_ENVIRONMENT_SHUTDOWN, nullptr);
+    }
 }
 
 // Carts use more memory as they run, but rewind and run-ahead ask for the size once.

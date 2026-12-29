@@ -54,6 +54,7 @@ int main(int argc, char **argv)
     if (!m->load(cart)) { std::fprintf(stderr, "error: %s\n", m->error.c_str()); return 1; }
     Core &c = m->core();
     seed_random(c, play.seed);
+    if (show) c.mouse_x = -21; // where PICO-8 thinks the mouse is, when sdl_watch.c runs it
     size_t next = 0, check = 0, wrong = 0;
     uint8_t down[2] = {0, 0}, stale[2] = {0, 0}; // stale: down since before this cart started, which it does not see
     // KEYS=file: for each press, how many new pictures came since the one before, which picture is up, for how many

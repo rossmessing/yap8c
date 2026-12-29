@@ -10,6 +10,7 @@ struct Front {
     uint8_t keys[32];
     int32_t mouse_x, mouse_y, mouse_buttons, mouse_wheel;
     uint32_t boost, spread, swapped, own_clock;
+    uint32_t quit; // the cart asked to be closed. Stays until outside says no
     // From inside, after each call
     uint32_t ticks, frames, dropped, finished, time60, seed;
     uint32_t used;                  // bytes of the block that a state has to hold

@@ -1320,7 +1320,7 @@ static void whilestat (LexState *ls, int line) {
   else if (ls->t.token == TK_EOL || ls->t.token == TK_EOS)
     closeshort(ls);  /* eat EOL or EOS */
   else if (block_follow(ls, 1))
-    ls->emiteol = 0;  /* close the short WHILE */
+    ls->emiteol = ls->shorts > 0;  /* close the short WHILE. yap8c: one around it still waits for the end of the line */
   else
     check_match(ls, TK_EOL, TK_WHILE, line);  /* we expected EOL */
   leaveblock(fs);
@@ -1512,7 +1512,7 @@ static void ifstat (LexState *ls, int line) {
   else if (ls->t.token == TK_EOL || ls->t.token == TK_EOS)
     closeshort(ls);  /* eat EOL or EOS */
   else if (block_follow(ls, 1))
-    ls->emiteol = 0;  /* close the short IF */
+    ls->emiteol = ls->shorts > 0;  /* close the short IF. yap8c: one around it still waits for the end of the line */
   else
     check_match(ls, TK_EOL, TK_IF, line);  /* we expected EOL */
   luaK_patchtohere(fs, escapelist);  /* patch escape list to 'if' end */

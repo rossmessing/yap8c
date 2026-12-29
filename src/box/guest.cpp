@@ -31,6 +31,7 @@ static void show()
     f.error = at(e.data()); f.error_size = uint32_t(e.size());
     if (!s_machine) return;
     const Core &c = s_machine->core();
+    f.quit = c.quit;
     f.boost = c.boost; f.spread = c.spread; f.swapped = c.swapped;
     f.mouse_x = c.mouse_x; f.mouse_y = c.mouse_y;
     f.ticks = c.ticks; f.frames = c.frames; f.dropped = c.dropped; f.finished = c.finished; f.time60 = c.time60; f.seed = s_machine->seed;
@@ -83,6 +84,7 @@ INSIDE(box_tick) void box_tick()
     s_machine->set_boost(f.boost);
     s_machine->set_spread(f.spread);
     c.swapped = f.swapped;
+    c.quit = f.quit;
     s_machine->own_clock = f.own_clock;
     s_machine->tick();
     s_machine->video(s_picture, 128);

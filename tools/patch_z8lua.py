@@ -298,3 +298,6 @@ sub('ldo.c', [('#include <setjmp.h>\n', '#ifndef __wasm__\n#include <setjmp.h>\n
 sub('lparser.c', [('    case TK_BXOR: return OPR_BXOR;\n', "    case TK_BXOR: case '~': return OPR_BXOR;  /* yap8c: '~' as well, as in Lua 5.3 */\n")])
 sub('lbaselib.c', [('  int i = luaL_checkint(L, 2);\n  luaL_checktype(L, 1, LUA_TTABLE);\n  i++;  /* next value */', "  int i = lua_type(L, 2) == LUA_TNUMBER ? lua_tointeger(L, 2) : 0;  /* yap8c: carts can call it as 'inext' */\n  luaL_checktype(L, 1, LUA_TTABLE);\n  i++;  /* next value */"), ('  {"ipairs", luaB_ipairs},\n', '  {"inext", ipairsaux},\n  {"ipairs", luaB_ipairs},\n')])
 sub('ltm.c', [('"_idiv"', '"__idiv"'), ('"rotr"', '"__rotr"')])  # as in PICO-8
+# In 'if (a) for ... do if (b) x() end', the outer 'if' still ends with the line.
+sub('lparser.c', [("    ls->emiteol = 0;  /* close the short WHILE */", "    ls->emiteol = ls->shorts > 0;  /* close the short WHILE. yap8c: one around it still waits for the end of the line */"),
+                  ("    ls->emiteol = 0;  /* close the short IF */", "    ls->emiteol = ls->shorts > 0;  /* close the short IF. yap8c: one around it still waits for the end of the line */")])
