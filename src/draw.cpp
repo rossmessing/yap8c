@@ -413,6 +413,12 @@ inline void Draw::sprite_dot(int x, int y, int texel)
     else if (!(ram[0x5f33] & 1)) raw(x, y, both >> 4);
 }
 
+int Draw::sspr_cost(int dx, int dy, int dw, int dh) const
+{
+    const int ax = std::max(dx, x0), bx = std::min(dx + dw, x1), ay = std::max(dy, y0), by = std::min(dy + dh, y1);
+    return ax >= bx || ay >= by ? 2 : (bx - ax) * (by - ay) * 2;
+}
+
 int Draw::sspr(int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh, bool fx, bool fy)
 {
     if (dw < 0) { dw = -dw; dx -= dw; fx = !fx; }

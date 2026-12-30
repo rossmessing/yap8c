@@ -6,7 +6,7 @@ export TICKS=${2:-1500} CORE=$(ls build/yap8c_libretro.{dylib,so} 2> /dev/null |
 find "$1" \( -name '*.p8' -o -name '*.png' \) -print0 | xargs -0 -P 8 -I{} bash -c '
 n=$(basename "$1"); r=$(perl -e "alarm 60; exec @ARGV" ./build/yap8c_host $CORE "$1" $TICKS "build/shots/$n.ppm" 2> "build/shots/$n.log" | tail -1)
 e=$(grep -a "\[yap8c\]" "build/shots/$n.log" | grep -a -i "error\|not found\|attempt\|missing\|cart:[0-9]\|needs another\|too \|stopped" | head -1); echo "${r:-CRASH} | $n | $e"' _ {} | sort > build/shots/results.txt
-bad=$(grep -v "^ok.*| $" build/shots/results.txt | grep -v "| Splore.p8 |") # Splore needs PICO-8's own menu functions
+bad=$(grep -v "^ok.*| $" build/shots/results.txt | grep -v "| \(Splore\|intoruins_main\|mot_sorcerergame\).p8") # Splore needs PICO-8's own menu functions, the others their first carts
 [ -z "$bad" ] || cut -c1-230 <<< "$bad"
 echo "$(grep -c . build/shots/results.txt) carts, $(grep -c . <<< "$bad") with errors"
 [ -z "$bad" ] && [ -s build/shots/results.txt ]

@@ -121,11 +121,11 @@ static int g_spr(lua_State *L)
     // With any size given, one that is missing is 0.
     int w = passed(L, 4) ? int(int64_t(bits(L, 4)) * 8 >> 16) : 8, h = passed(L, 4) ? int(int64_t(bits(L, 5)) * 8 >> 16) : 8;
     const int sx = (n & 15) * 8, sy = (n >> 4) * 8;
-    w = std::min(w, 128 - sx); // trimmed to the sheet before any flip
-    h = std::min(h, 128 - sy);
-    if (w <= 0 || h <= 0 || sy < 0) return 0;
-    charge(L, d.sspr(sx, sy, w, h, d.across(integer(L, 2)), d.down(integer(L, 3)), w, h,
-                     lua_toboolean(L, 6), lua_toboolean(L, 7)));
+    if (w <= 0 || h <= 0 || sy < 0 || sy >= 128) return 0;
+    const int x = d.across(integer(L, 2)), y = d.down(integer(L, 3)), tw = std::min(w, 128 - sx), th = std::min(h, 128 - sy);
+    // Trimmed to the sheet before any flip. What hangs over still costs its time.
+    const int cost = d.sspr(sx, sy, tw, th, x, y, tw, th, lua_toboolean(L, 6), lua_toboolean(L, 7));
+    charge(L, tw == w && th == h ? cost : d.sspr_cost(x, y, w, h));
     return 0;
 }
 

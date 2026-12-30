@@ -1,0 +1,6 @@
+# The same bytes everywhere: the fingerprints of tests/prints.txt depend on them
+*.p8 -text
+*.keys -text
+tests/prints.txt -text
+src/box/box_core.* -text linguist-generated
+src/box/box_fast.c -text linguist-generated

@@ -12,7 +12,8 @@ Three rules explain most of what looks odd:
 
 1. **PICO-8 is the specification.** When the manual, other emulators and PICO-8 0.2.7 disagree, PICO-8 is right, including
    its mistakes. We run it and look at what it does. We never take it apart, and nothing that comes out of it goes into
-   the repository: not its files, its answers, its pictures, nor other people's carts. All of that lives in `build/`.
+   the repository: not its files, its answers, its pictures, nor other people's carts. All of that lives in `build/`. What we
+   learned from it is in the code, as numbers and rules, and a few tests expect such numbers.
 2. **The whole machine is one block of memory.** Anything that affects what the player sees or hears next has to be in it,
    or save states, rewind, run-ahead and netplay go wrong.
 3. **Time is counted, not measured.** Every instruction and every call costs as many virtual cycles as in PICO-8. The same
@@ -75,7 +76,9 @@ Loading into the same block is a copy back, which rewind and run-ahead do every 
 What players get is not this machine as compiled C++, but the same sources made into C code that can't reach anything outside one
 array: `tools/make_box.py` compiles them to WebAssembly with zig, turns that into C with wasm2c (from `wabt`), and writes
 `src/box/box_core.c`. **Run it after every change** to the machine, Lua or `src/box/guest.cpp`, and commit the result: the machines
-that build the core for others don't have these tools. `check.sh boxed` fails when it was forgotten.
+that build the core for others don't have these tools. `check.sh boxed` fails when it was forgotten, and GitHub makes it again and
+compares. That only works with the versions of zig and wabt that `make_box.py` names. If you can't run it, leave
+`src/box` alone and say so in the pull request.
 
 A save state can hold any wrong address or number, and people share them. In the box the worst it can do is wreck the box:
 
@@ -85,19 +88,22 @@ A save state can hold any wrong address or number, and people share them. In the
 - When any of that fails, `box.cpp` empties the box and starts the cart again.
 
 The checks take time, and most players never load a state from elsewhere. So the code is there twice, with checks (`box_core.c`) and
-without (`box_fast.c`, the same file with other macros), working on the same memory. Games run without. `Box::restore()` changes to
+with one (`box_fast.c`, the same file with other macros), working on the same memory. Games run in the quick one. There a wrong
+address isn't noticed, but its upper bits are cut off, so it stays in the box (`BOX_AT`). Loops and depth have no limits there, so
+a cart that finds a mistake of ours could hang or crash the player's RetroArch, but not take it over. `Box::restore()` changes to
 the one with checks before it looks at a state that wasn't made here, and only a restart of the cart changes back.
 
 A state from here has a stamp (`stamp.h`) made from its contents and a secret that each device keeps in `this-device.key`, next to the
 saves. States that come out of a game with checks get none. Online there are none either, because both sides' states have to be equal.
-For run-ahead, RetroArch says that the states never left it, so no stamp is needed. `tests/box.cpp` has all these cases.
+For run-ahead, RetroArch says that the states never left it, so instead of a stamp of the contents a fixed number made from the
+secret is enough. `tests/box.cpp` has all these cases.
 
 `box.cpp` is the outside. **Whatever it gets from inside can be a lie**, so it copies and checks each size, address and name. Its
 functions that the inside can call (`host_...`) are all there is: a file beside the cart, saved numbers, the clock.
 
 States are the block as it is. Inside, everything has the same address on every device, so no address needs to be changed.
 The plain machine is what the tools and most tests use, and is quicker to work with. `tools/check_boxed.sh` makes sure that both do
-the same in every cart, and loads damaged states. The box takes about a third more time with checks, and a sixth without. What follows about addresses is about the plain machine.
+the same in every cart, and loads damaged states. The box takes about a third more time with checks, and a fifth in the quick one. What follows about addresses is about the plain machine.
 
 ### Two players online
 
@@ -119,7 +125,8 @@ the states have to be **the same byte by byte**, also between a phone and a PC:
 
 `third_party/z8lua` is Sam Hocevar's z8lua, compiled as C++, with our changes: cycle costs (`yap8c_cost.h`), stopping at any
 instruction, hashing by place in the block instead of address, numbers that behave like PICO-8's. **Every change goes in twice**:
-in the file, and in `tools/patch_z8lua.py`, which makes the same change to a fresh copy.
+in the file, and in `tools/patch_z8lua.py`, which makes the same change to a fresh copy. It names the version that we started
+from, and `patch_z8lua.py --check`, which GitHub runs too, makes sure that the two agree.
 
 ### Saves
 
@@ -218,6 +225,11 @@ One picture more or less, or one that comes a frame later, is usually pacing and
 **Change what a function does.** Find it by its name in the table at the end of `api.cpp` or `api_draw.cpp`. Ask PICO-8 first,
 with a cart in `tests/ref`. Then change it, and run `tools/check.sh`.
 
+**The test `prints` fails.** `tests/prints.txt` has a few numbers for each cart in `tests/scenes` and `tests/ref`, made from the
+pictures, the sound and the text. They say what yap8c did before, not what is right, so that a change is noticed by people
+without PICO-8 too. If you meant to change something, say so in the pull request. Someone who has PICO-8 checks it there (`check.sh`), and
+then writes down the new numbers with `tools/prints.sh`.
+
 **Change code without changing what it does.** `tools/same_as.sh` plays every recording with the last commit and with your
 version, and compares every picture. It also notices changes that `replay.py --again` lets pass because PICO-8 differs there.
 Carts that use tables as keys, such as POOM, go through them in the order of their addresses. They change when `Core` gets larger.
@@ -270,4 +282,5 @@ Each file starts with what it does and how to call it. The programs marked * are
 - The mouse, the keyboard, and buttons read from memory are not replayed.
 - Costs of circles and ovals are fitted, not understood.
 - Nothing checks speed. A change that makes the core twice as slow would only be noticed on a handheld.
-- The checks that need PICO-8's answers run only where the answers are. GitHub runs `tests/` alone.
+- The checks that need PICO-8's answers run only where the answers are. GitHub runs `tests/`, made-up carts
+  (`check_fuzz.sh`) and damaged states (`check_boxed.sh`). The test `prints` stands in for the rest.

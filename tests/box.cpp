@@ -68,6 +68,9 @@ int main()
 
     // From someone else
     a.reset(); auto b = device(8);
+    CHECK(load(*b, ahead, Proof::HOST) && b->checked()); b->reset();        // even if the host says that it never left it
+    std::string one = ahead; std::memset(&one[16], 0, 8); one[16] = 1;
+    CHECK(load(*b, one, Proof::HOST) && b->checked()); b->reset();
     CHECK(load(*b, own) && b->checked() && b->core().ram[0x4300] == n);
     run(*b, 20);
     const std::string later = state(*b), later_ahead = state(*b, Proof::HOST);

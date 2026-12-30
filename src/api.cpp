@@ -68,7 +68,7 @@ static int co_resume(lua_State *L)
     if (co == L || (lua_status(co) == LUA_OK && lua_gettop(co) == 0)) {
         charge(L, 4);
         lua_pushboolean(L, 0);
-        lua_pushliteral(L, "cannot resume dead coroutine");
+        lua_pushstring(L, co == L ? "cannot resume non-suspended coroutine" : "corolib: cannot resume dead coroutine"); // as in PICO-8
         return 2;
     }
     if (!lua_checkstack(co, narg)) return luaL_error(L, "too many arguments"); // an error in co itself would have no handler

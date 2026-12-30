@@ -12,6 +12,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  box: # is src/box/box_core.c really what the sources give?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: zig and wasm2c, as named in tools/make_box.py
+        run: |
+          mkdir "$RUNNER_TEMP/made"; cd "$RUNNER_TEMP/made"
+          curl -fsSLo zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+          curl -fsSLo wabt.tar.gz https://github.com/WebAssembly/wabt/releases/download/1.0.42/wabt-1.0.42-linux-x64.tar.gz
+          sha256sum -c <<'EOF'
+          3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  zig.tar.xz
+          84895407a6bbb80e918f33b16b2fb2206021c150b6bc9ff6f761263a745ab131  wabt.tar.gz
+          EOF
+          tar xf zig.tar.xz; tar xf wabt.tar.gz
+          echo "$PWD/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"; echo "$PWD/wabt-1.0.42/bin" >> "$GITHUB_PATH"
+      - run: python3 tools/patch_z8lua.py --check
+      - run: python3 tools/make_box.py --force
+      - run: git diff --exit-code --stat -- src/box || { echo "::error::src/box is not what the sources give. Run tools/make_box.py and commit what it writes."; exit 1; }
+
   linux:
     strategy:
       fail-fast: false
@@ -33,6 +53,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: "${{ matrix.name }}", path: yap8c_libretro.so, if-no-files-found: error}
 
+  hostile: # made-up carts in a build that notices bad memory use, and damaged states in the box
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: tools/check_fuzz.sh
+      - run: cmake -S . -B build && cmake --build build -j4 --target yap8c_boxed
+      - run: WRECKS=5 TICKS=300 tools/check_boxed.sh tests/ref tests/scenes
+
   windows:
     name: windows-x64
     runs-on: windows-latest
@@ -43,8 +72,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_EXE_LINKER_FLAGS=-static
-      - run: cmake --build build -j4 --target yap8c_state_test yap8c_start_test yap8c_hostile_test yap8c_num_test
-      - run: ctest --test-dir build --output-on-failure -R "^(state|start|hostile|num)$"
+      - run: cmake --build build -j4 --target yap8c_state_test yap8c_start_test yap8c_hostile_test yap8c_num_test yap8c_box_test yap8c_prints_test
+      - run: ctest --test-dir build --output-on-failure -R "^(state|start|hostile|num|box|prints)$"
       - run: mingw32-make -j4 platform=win64
       - uses: actions/upload-artifact@v4
         with: {name: windows-x64, path: yap8c_libretro.dll, if-no-files-found: error}

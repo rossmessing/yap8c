@@ -23,6 +23,7 @@ public:
     // The cart's file. False if it can't be read, and `error` says why. A cart with mistakes in its code is fine: the screen shows them.
     bool open(const std::string &name, const std::string &data);
     void close();
+    static uint32_t build();       // the same for all builds with the same machine
     void reset();                  // starts the cart again
     void tick();
     void type(int character);

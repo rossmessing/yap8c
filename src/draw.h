@@ -66,6 +66,7 @@ struct Draw {
     int oval(int ax, int ay, int bx, int by, const Ink &k);
     int ovalfill(int ax, int ay, int bx, int by, const Ink &k);
     int sspr(int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh, bool fx, bool fy);
+    int sspr_cost(int dx, int dy, int dw, int dh) const; // of all of that place on the screen, drawn on or not
     int map(int cx, int cy, int sx, int sy, int cw, int ch, int layers);
     int tline(int ax, int ay, int bx, int by, int32_t mx, int32_t my, int32_t mdx, int32_t mdy, int layers, int bits = 13);
     int cls(int colour);

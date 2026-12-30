@@ -6,7 +6,8 @@ import concurrent.futures, hashlib, os, pathlib, re, subprocess, sys
 os.chdir(pathlib.Path(__file__).resolve().parent.parent)
 OUT = pathlib.Path('src/box/box_core.c')
 TMP = pathlib.Path('build/box')
-MEMORY, STRIP = 0x3000000, 0x2000000  # BOX_SIZE and BOX_STRIP in runtime.h
+ZIG, WABT = '0.17.1', '1.0.42'  # other versions write other code. GitHub has the same ones: .github/workflows/build.yml
+MEMORY, STRIP = 0x4000000, 0x2000000  # BOX_SIZE and BOX_STRIP in runtime.h
 LUA = sorted(pathlib.Path('third_party/z8lua').glob('*.c'))
 SOURCES = LUA + sorted(p for p in pathlib.Path('src').glob('*.cpp') if p.name != 'files.cpp') + \
     [pathlib.Path('third_party/lodepng/lodepng.cpp'), pathlib.Path('src/box/guest.cpp')]
@@ -30,6 +31,10 @@ if fresh and '--force' not in sys.argv:
     print('box: nothing has changed')
     sys.exit()
 
+for program, want in (('zig version', ZIG), ('wasm2c --version', WABT)):
+    try: got = subprocess.run(program.split(), capture_output=True, text=True).stdout.strip()
+    except FileNotFoundError: got = 'missing'
+    if got != want: sys.exit(f'box: needs {program.split()[0]} {want}, and this one is {got}')
 TMP.mkdir(parents=True, exist_ok=True)
 newest = max(p.stat().st_mtime for p in [*HEADERS, pathlib.Path('tools/make_box.py')])
 def compile(p):

@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
-"""Applies yap8c's changes to a pristine copy of z8lua. Run once after vendoring."""
-import sys, pathlib
+"""patch_z8lua.py FOLDER makes yap8c's changes in a fresh copy of z8lua.
+With --check it fetches the version that we started from, changes it, and compares it with third_party/z8lua."""
+import filecmp, os, pathlib, subprocess, sys, tempfile
+UPSTREAM, BASE = 'https://github.com/samhocevar/z8lua', '4a7089ea55556aef95a82a618d7bf19c1be1b568'  # 14 November 2024
+if sys.argv[1:] == ['--check']:
+    ours = pathlib.Path(__file__).resolve().parent.parent / 'third_party/z8lua'
+    with tempfile.TemporaryDirectory() as t:
+        git = lambda *a: subprocess.run(['git', '-C', t, '-c', 'core.autocrlf=false', *a], check=True, stdout=subprocess.DEVNULL)
+        git('init', '-q'); git('fetch', '-q', '--depth', '1', UPSTREAM, BASE); git('checkout', '-q', 'FETCH_HEAD')
+        subprocess.run([sys.executable, __file__, t], check=True)
+        bad = [p.name for p in sorted(ours.iterdir()) if not p.name.startswith('yap8c_') and
+               not ((pathlib.Path(t) / p.name).exists() and filecmp.cmp(p, pathlib.Path(t) / p.name, False))]
+    print('z8lua: ' + (f'not what this script makes: {", ".join(bad)}' if bad else 'what this script makes'))
+    sys.exit(bool(bad))
 d = pathlib.Path(sys.argv[1])
 def sub(name, pairs):
     p = d / name; s = p.read_text()

@@ -246,6 +246,7 @@ bool Box::open(const std::string &name, const std::string &data)
 }
 
 void Box::close() { m_open = false; }
+uint32_t Box::build() { return box_build; }
 
 void Box::reset()
 {
@@ -290,7 +291,9 @@ void Box::forget_saves() { if (m_open && !m_broke) enter([&] { s_calls->box_forg
 
 namespace {
 struct Header { char magic[4]; uint32_t build, used, block; uint64_t stamp; };
-constexpr uint64_t HOST_SAYS = 1; // instead of a stamp. Only counts when the host says so again
+// For run-ahead: instead of a stamp of the contents, which would take time in every frame. Only counts when the host says again that the
+// state never left it. No other device can write it, in case the host is wrong.
+uint64_t host_says(const Stamp &s) { return s.make(uint64_t(box_build) << 32 | 0xffffffff, nullptr, 0); }
 }
 
 const Stamp *Box::stamp() const
@@ -312,7 +315,7 @@ size_t Box::save(void *out, size_t capacity, Proof proof) const
     char *to = static_cast<char *>(out) + sizeof h;
     std::memcpy(to, box_memory + m_seen.block, m_seen.used); // look() has checked both
     // What came out of a state from elsewhere is never ours.
-    if (!m_foreign && proof == Proof::HOST) h.stamp = HOST_SAYS;
+    if (!m_foreign && proof == Proof::HOST && stamp()) h.stamp = host_says(*stamp());
     if (!m_foreign && proof == Proof::STAMP && stamp()) h.stamp = stamp()->make(head(h.used), to, h.used);
     std::memcpy(out, &h, sizeof h);
     return state_size();
@@ -333,7 +336,8 @@ bool Box::restore(const void *in, size_t size, Proof proof)
     std::memcpy(&h, in, sizeof h);
     if (std::memcmp(h.magic, "Y8BX", 4) || h.build != box_build || h.block != m_seen.block || h.used > BLOCK || size - sizeof h < h.used) return false;
     const char *from = static_cast<const char *>(in) + sizeof h;
-    const bool ours = h.stamp && (proof == Proof::HOST ? h.stamp == HOST_SAYS : proof == Proof::STAMP && stamp() && h.stamp == stamp()->make(head(h.used), from, h.used));
+    const bool ours = h.stamp && proof != Proof::NONE && stamp() &&
+        h.stamp == (proof == Proof::HOST ? host_says(*stamp()) : stamp()->make(head(h.used), from, h.used));
     if (!ours) {
         m_foreign = true;
         if (!m_checked) { m_checked = true; s_calls = &box_checked; s_calls->use(CORE); } // before anything of it is looked at

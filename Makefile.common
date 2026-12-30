@@ -3,3 +3,7 @@
 SOURCES_C := $(CORE_DIR)/src/box/box_core.c $(CORE_DIR)/src/box/box_fast.c $(CORE_DIR)/src/box/runtime.c
 SOURCES_CXX := $(CORE_DIR)/src/box/box.cpp $(CORE_DIR)/src/files.cpp $(CORE_DIR)/src/libretro/libretro.cpp
 COREFLAGS := -DNDEBUG -fno-strict-aliasing -fwrapv -I$(CORE_DIR)/src -I$(CORE_DIR)/third_party/z8lua
+# HANDHELD=1: for devices with a slow processor. The option "Spread out heavy frames" then starts with it on.
+ifeq ($(HANDHELD),1)
+  COREFLAGS += -DYAP8C_SPREAD_ON
+endif

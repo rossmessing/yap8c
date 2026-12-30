@@ -15,8 +15,8 @@ controls, mouse, saves, multi-cart games, save states and rewind work.
 Two ideas set it apart:
 
 1. **One-block machines.** The Lua heap, PICO-8 RAM and counters live in one aligned
-   block. A save state is a copy of it. Loading at another address, or in another
-   process, rewrites the pointers.
+   block. A save state is a copy of it. The block sits in a box where every address is the
+   same on every device, so states also load elsewhere.
 2. **A virtual CPU.** Lua instructions are charged cycles, and a cart that exceeds its
    budget is paused and resumed, so timing doesn't depend on the device.
 
@@ -49,7 +49,8 @@ files a core opens from its description file, and installing a core by hand leav
 RetroArch's private folder, where we can't copy it. Loading the core first doesn't help. For a release, the description
 has to be in libretro's own collection (`dist/info` in libretro-super), so RetroArch can download it.
 For H700 handhelds with muOS: `tools/build_cube.sh`, then `tools/install_cube.sh`. That version starts with
-**Spread out heavy frames** on; the others start with it off.
+**Spread out heavy frames** on; the others start with it off. If you package yap8c for such a device, build it with
+`make platform=unix HANDHELD=1` for the same.
 
 ### Is it right?
 
@@ -98,8 +99,10 @@ are online, the options of the host count for both, and the keyboard doesn't rea
 ## Known limits
 
 - States only load in the same version of yap8c, but on any device.
+- Carts run in a box: whatever goes wrong inside, they can only reach memory of their own. In the worst case a harmful cart could make
+  RetroArch hang or close.
 - Save states from other people are safe to load, and so is playing online with strangers. yap8c recognises the states it made on this
-  device. After loading any other, the game runs in a sandbox until you restart it, which takes a bit more of the processor. A
+  device. After loading any other, more is checked until you restart the game, so that it can't hang either. That takes a bit more of the processor. A
   damaged state can make the game start again, and one made to do harm could spoil saved progress, but not reach anything else.
   The file `this-device.key` among the saves is what yap8c recognises its states by. Don't share it. If it's lost, nothing breaks.
 - Carts can only read files in their own folder and the folders below it, up to 4 MB each.
@@ -119,8 +122,12 @@ are online, the options of the host count for both, and the keyboard doesn't rea
 ## Licence and credits
 
 GPL-3.0-or-later. Includes [z8lua](https://github.com/samhocevar/z8lua) by Sam Hocevar
-(Lua, MIT; `fix32.h` and `lpico8lib.c`, WTFPL), modified by `tools/patch_z8lua.py`.
+(Lua, MIT; `fix32.h` and `lpico8lib.c`, WTFPL), modified by `tools/patch_z8lua.py`, which
+also says which version we started from.
 [Eris](https://github.com/fnuecke/eris) by Florian Nuecke (MIT) is used only by the
 benchmark. The random number generator and circles follow zepto8 (WTFPL). PNG reading is
 [LodePNG](https://github.com/lvandeve/lodepng) (zlib licence). The font is CC-0.
+`src/box/box_core.c` was made with [zig](https://ziglang.org) and wasm2c from
+[wabt](https://github.com/WebAssembly/wabt) (Apache 2.0). It holds parts of the C and C++ libraries that come with zig:
+wasi-libc with musl, and LLVM's libc++, libc++abi and compiler-rt. Their licences are in `third_party/box_libraries`.
 PICO-8 is by Joseph White (zep): <https://www.lexaloffle.com/pico-8.php>
