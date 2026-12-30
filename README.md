@@ -107,8 +107,9 @@ are online, the options of the host count for both, and the keyboard doesn't rea
   The file `this-device.key` among the saves is what yap8c recognises its states by. Don't share it. If it's lost, nothing breaks.
 - Carts can only read files in their own folder and the folders below it, up to 4 MB each.
 - Noise is random, so it matches PICO-8 in loudness and character, not sample by sample.
-- Sounds that are not the same sample by sample, such as slides, sound the same or nearly so: at most 1.5 dB off
-  in our tests, in sounds that use others as instruments. `stat` sound values can be one tick apart.
+- Sounds that are not the same sample by sample sound the same or nearly so: at most 1.5 dB off
+  in our tests, in sounds that use others as instruments with noise. Over whole games, the difference is no larger than
+  what random noise and timing alone make. `stat` sound values can be one tick apart.
 - Carts that read the keyboard work, but RetroArch uses many keys itself. Its Game Focus mode
   (Scroll Lock by default) passes them all to the cart.
 - RetroArch may open `.p8.png` files as pictures. Turn off Settings > User Interface >

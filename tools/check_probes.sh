@@ -18,8 +18,8 @@ one() {
 export -f one
 for p in tests/ref/*.p8; do n=$(basename $p .p8); case $n in draw|draw2|wrap|pace|pace60) ;; *) echo $n;; esac; done | # those: check_draw.sh
   xargs -P 6 -I{} bash -c 'one {}' | sort | awk '
-  # known: raw timings (boot, clk*), error wording and unused results (quirks*)
-  BEGIN {split("dead 2 boot 110 clk30 90 clk60 90 quirks 2 quirks3 10 quirks4 16", k, " "); for (i = 1; i in k; i += 2) known[k[i]] = k[i + 1]}
+  # known: raw timings (boot, clk*), error wording and unused results (quirks*), sounds that end where a frame does (ends2)
+  BEGIN {split("dead 2 boot 110 clk30 90 clk60 90 quirks 2 quirks3 10 quirks4 16 ends2 6", k, " "); for (i = 1; i in k; i += 2) known[k[i]] = k[i + 1]}
   $3 == "unasked" {bad++; print $1 ": no answer to this version of the cart. Run tools/ask.sh"; next}
   {t += $2; if ($3 > known[$1]) {bad++; print $1 ": " $3 " of " $2 " lines differ, known " known[$1] + 0}}
   END {print NR " carts, " t " lines: " (bad ? bad " worse than known" : "nothing new"); exit bad > 0}'

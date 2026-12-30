@@ -29,15 +29,18 @@ struct Sfx {
 
 // ---- pitch ----
 
-// One octave is stored, and halved or doubled for the others.
-static int step_between(int key256) // key in 256ths. Instruments can go two octaves below key 0
+static constexpr int KEY = 1 << 14; // pitches count in these parts of a key
+
+// One octave is stored, in whole Hz, and halved or doubled for the others. Between keys it is the frequency that slides.
+static int step_between(int pitch) // Instruments can go two octaves below key 0
 {
-    static const int steps[13] = {1554, 1646, 1744, 1848, 1958, 2074, 2199, 2330, 2469, 2615, 2770, 2924, 3108};
-    key256 = std::clamp(key256 + 24 * 256, 0, 124 << 8);
-    const int key = key256 >> 8, n = key % 12;
-    return ((steps[n] + (((steps[n + 1] - steps[n]) * (key256 & 255) + 127) >> 8)) << key / 12) >> 5;
+    static const int hz[13] = {523, 554, 587, 622, 659, 698, 740, 784, 831, 880, 932, 984, 1046};
+    pitch = std::clamp(pitch + 24 * KEY, 0, 124 * KEY);
+    const int key = pitch / KEY, n = key % 12;
+    const int64_t now = hz[n] * KEY + (hz[n + 1] - hz[n]) * (pitch % KEY);
+    return int(now * 65536 / (int64_t(Sound::RATE) * KEY)) << key / 12 >> 5;
 }
-static int step_of(int key) { return step_between(key << 8); }
+static int step_of(int key) { return step_between(key * KEY); }
 
 // ---- waves. Each gives -32768..32767 for a place 0..65535, and is scaled by its own peak ----
 
@@ -146,14 +149,14 @@ static void synth(const uint8_t *ram, const Sound::Tone &t, Sound::Wave &w, int3
 // ---- notes ----
 
 // Works out one tick of a sound. Gives a silent tone when there is nothing to play.
-static Sound::Tone tone_of(const uint8_t *ram, const Sound::Track &t, int shift = 0, bool part = false) // shift: 256ths of a key
+static Sound::Tone tone_of(const uint8_t *ram, const Sound::Track &t, int shift = 0, bool part = false) // shift: a pitch
 {
     Sound::Tone o{};
     if (t.sfx < 0 || t.ended) return o;
     const Sfx s(ram, t.sfx);
     const int n = t.note, speed = s.speed(), sub = std::min<int>(t.sub, speed);
     if (n >= 32) return o;
-    int pitch = s.key(n) << 8, volume = s.volume(n) * 4096;
+    int pitch = s.key(n) * KEY, volume = s.volume(n) * 4096;
     const int f = s.filters();
     o.wave = s.wave(n);
     o.noiz = f >> 1 & 1; o.buzz = f >> 2 & 1; o.detune = f / 8 % 3; o.reverb = f / 24 % 3; o.dampen = f / 72 % 3;
@@ -162,7 +165,7 @@ static Sound::Tone tone_of(const uint8_t *ram, const Sound::Track &t, int shift 
     switch (effect) {
     case 1:
         if (part && sub == speed - 1) break; // instruments arrive a tick early
-        pitch = (t.key_was << 8) + ((s.key(n) - t.key_was) * sub * 256) / speed;
+        pitch = t.key_was * KEY + (s.key(n) - t.key_was) * sub * KEY / speed;
         if (t.ticks >= uint32_t(speed)) volume = t.volume_was * 4096 + (s.volume(n) - t.volume_was) * sub * 4096 / speed;
         break;
     case 2: {
@@ -174,12 +177,12 @@ static Sound::Tone tone_of(const uint8_t *ram, const Sound::Track &t, int shift 
     case 5: volume = volume * (speed - sub) / speed; break;
     case 6: case 7: {
         const int each = (effect == 6 ? 4 : 8) >> (speed <= 8);
-        pitch = s.key((n & ~3) | (t.ticks / each & 3)) << 8;
+        pitch = s.key((n & ~3) | (t.ticks / each & 3)) * KEY;
         break;
     }
     }
     o.pitch = pitch = pitch + shift;
-    o.key = uint8_t(std::clamp(pitch >> 8, 0, 63));
+    o.key = uint8_t(std::clamp(pitch / KEY, 0, 63));
     o.step = step_between(pitch) * (128 + o.wobble) >> 7;
     if (effect == 3) o.step = o.step * (speed - sub) / speed;
     o.volume = volume;
@@ -193,8 +196,24 @@ static void start(Sound::Track &t, int n, int note, int length)
     t.key_was = 24;
 }
 
+// After silence an instrument begins anew, but which one it was is still known.
+// Where one sound takes over from another, or a pattern follows a pattern, it stays where it is.
+static void rewind(Sound::Voice &v) { start(v.part, v.part.sfx, 0, -1); }
+
+// Whether nothing more is to be heard of a sound that doesn't loop, so that it ends before its time. Never with an echo.
+static bool only_silence(const uint8_t *ram, const Sound::Track &t, const Sfx &s, bool echo)
+{
+    if (echo || s.filters() / 24 % 3) return false;
+    int last = 0;
+    // A slide down to silence can be heard, and so counts, after a note that sounds or at the very beginning, and so do more slides after it.
+    for (int i = 0, sounds = 1; i < s.length(); ++i) if ((sounds = s.volume(i) || (s.effect(i) == 1 && sounds))) last = i + 1;
+    if (!last) return true;
+    const bool rings = s.custom(last - 1) && Sfx(ram, s.wave(last - 1)).filters() / 24 % 3; // an instrument with an echo
+    return t.note * uint32_t(s.speed()) + t.sub >= uint32_t(last * s.speed() + (rings ? 2 : 0));
+}
+
 // Moves a sound on by a tick. The last sounding note of a sound that doesn't loop ends it.
-static void advance(const uint8_t *ram, Sound::Track &t, bool stops_early)
+static void advance(const uint8_t *ram, Sound::Track &t, bool stops_early, bool echo = false)
 {
     if (t.sfx < 0 || t.ended) return;
     const Sfx s(ram, t.sfx);
@@ -203,19 +222,13 @@ static void advance(const uint8_t *ram, Sound::Track &t, bool stops_early)
         if (t.speed) { const uint32_t at = t.note * t.speed + t.sub; t.note = at / uint32_t(s.speed()); t.sub = uint8_t(at % uint32_t(s.speed())); }
         t.speed = uint8_t(s.speed());
     }
-    if (++t.sub < s.speed()) return;
+    if (++t.sub < s.speed()) { if (stops_early && !s.loops() && only_silence(ram, t, s, echo)) t.ended = 1; return; }
     t.sub = 0;
     if (t.note < 32) { t.key_was = uint8_t(s.key(int(t.note))); t.volume_was = uint8_t(s.volume(int(t.note))); }
     ++t.note;
     if (t.left > 0 && --t.left == 0) { t.ended = 1; return; }
     if (s.loops()) { if (!t.released && t.note >= uint32_t(s.end())) t.note = uint32_t(s.begin()); return; }
-    if (stops_early) {
-        int last = s.length();
-        // A slide down to silence can be heard, and so counts, after a note that sounds or slides.
-        auto slides = [&](int i) { return i > 0 && s.effect(i) == 1 && (s.volume(i - 1) || s.effect(i - 1) == 1); };
-        while (last > 0 && s.volume(last - 1) == 0 && !slides(last - 1)) --last;
-        if (t.note >= uint32_t(last)) t.ended = 1;
-    }
+    if (stops_early && only_silence(ram, t, s, echo)) t.ended = 1;
     if (!t.full && t.note >= uint32_t(s.length())) t.ended = 1;
 }
 
@@ -229,20 +242,21 @@ static Sound::Tone voice_tone(const uint8_t *ram, Sound::Voice &c, const Sound::
     if (track && !track->ended && track->note < 32) {
         const Sfx s(ram, track->sfx);
         const int note = int(track->note), n = s.wave(note), key = s.key(note), effect = s.effect(note);
-        if (!s.custom(note)) start(c.part, -1, 0, -1);
+        if (!s.custom(note)) start(c.part, n, 0, -1); // the number is what counts, whether of a wave or an instrument
         else if (const Sfx d(ram, n); d.drawn()) { now.wave = uint8_t(8 + n); if (d.data[65] & 1) now.step /= 2; } // an octave lower
         else {
             // The instrument carries on when the pitch stays the same, or slides. Effect 3 swaps that.
-            if (track->ticks == 0) { start(c.part, -1, 0, -1); c.part_key = 255; }
-            bool again = c.part.sfx >= 0 && c.part.sfx != n;
+            if (track->ticks == 0) c.part_key = note ? uint8_t(s.key(note - 1)) : 255;
+            bool again = c.part.sfx != n;
             if (!again && track->sub == 0)
                 again = c.part.ended || effect == 4 || (effect == 3 ? c.part_key == key : effect != 1 && c.part_key != key);
             if (again) start(c.part, n, 0, -1);
-            else { c.part.sfx = int16_t(n); advance(ram, c.part, false); }
-            Sound::Tone o = tone_of(ram, c.part, now.pitch - (24 << 8), true);
+            else { advance(ram, c.part, false); if (c.part.ended && track->sub == 0) start(c.part, n, 0, -1); }
+            Sound::Tone o = tone_of(ram, c.part, now.pitch - 24 * KEY, true);
             o.step = o.step * (128 + now.wobble) >> 7;
             o.after = now.reverb; o.after_dampen = now.dampen;
-            o.volume = int(int64_t(o.volume) * now.volume / LOUDEST);
+            const int64_t loud = int64_t(o.volume) * now.volume;
+            o.volume = loud < LOUDEST * 3 / 2 ? 0 : int(loud / LOUDEST); // a wave stands still until it can be heard
             o.buzz |= now.buzz; o.noiz |= now.noiz;
             o.detune = std::max(o.detune, now.detune); o.reverb = std::max(o.reverb, now.reverb); o.dampen = std::max(o.dampen, now.dampen);
             now = o;
@@ -333,7 +347,7 @@ void Sound::tick(const uint8_t *ram, int32_t *out, bool paused)
             out[k] += limit(v);
         }
         if (c.half) continue; // this tick takes twice as long
-        if (own) { advance(ram, c.sfx, true); if (c.sfx.ended) c.sfx.sfx = -1; }
+        if (own) { advance(ram, c.sfx, true, ram[0x5f41] >> i & 17); if (c.sfx.ended) c.sfx.sfx = -1; }
         if (pattern >= 0) advance(ram, c.music, false);
     }
     if (pattern >= 0) { ++pattern_ticks; next_pattern(ram); }
@@ -410,14 +424,17 @@ void Sound::music(const uint8_t *ram, int n, int fade_ms, int reserve)
 {
     const int step = fade_ms > 0 ? std::max<int>(1, int(int64_t(FULL) * TICK * 1000 / RATE / fade_ms)) : 0;
     if (n < 0 || n > 63) {
-        if (pattern < 0) return;
+        if (pattern < 0) { fade = fade_step = 0; return; }
         if (step) fade_step = -std::max<int>(1, int(int64_t(fade) * step >> 24)); // takes all of the time, from wherever it is
-        else { pattern = -1; mask = 0; for (Channel &c : channels) c.music.sfx = -1; }
+        else { pattern = -1; mask = 0; fade = fade_step = 0; for (Channel &c : channels) c.music.sfx = -1; }
         return;
     }
-    for (Channel &c : channels) c.lost = c.voices[1].wave.at = c.voices[1].wave.at2 = 0;
+    for (Channel &c : channels) c.lost = 0;
     played = 0; mask = reserve & 15;
-    fade = step ? 0 : FULL; fade_step = step;
+    if (!step) fade = FULL;
+    else if (fade != FULL || fade_step) fade = 0; // music that plays, or ended by itself, at full volume leaves nothing to fade in
+    fade_step = fade == FULL ? 0 : step;
+    if (pattern < 0) for (Channel &c : channels) rewind(c.voices[1]);
     start_pattern(ram, n & 63);
 }
 
@@ -427,6 +444,8 @@ int Sound::sfx(const uint8_t *ram, int n, int channel, int offset, int length)
 {
     if (n > 63 || channel > 3) return -1;
     if (n < -2) n = 0;
+    bool was[4];
+    for (int i = 0; i < 4; ++i) was[i] = channels[i].sfx.sfx >= 0;
     if (n >= 0) for (int i = 0; i < 4; ++i) { // one of each at a time, and the music is the one that gives way
         Channel &c = channels[i];
         if (channel != -2 && c.sfx.sfx == n) c.sfx.sfx = -1;
@@ -452,6 +471,7 @@ int Sound::sfx(const uint8_t *ram, int n, int channel, int offset, int length)
         }
         if (channel < 0) return -1;
     }
+    if (!was[channel]) rewind(channels[channel].voices[0]);
     start(channels[channel].sfx, n, std::clamp(offset, 0, 31), length > 0 ? length : -1);
     return channel;
 }
@@ -486,7 +506,7 @@ void Sound::reset()
         c.sfx.sfx = c.music.sfx = c.voices[0].part.sfx = c.voices[1].part.sfx = -1;
         for (Voice &v : c.voices) v.wave.random = 0x12345678 + uint32_t(&c - channels) * 0x1234567 + uint32_t(&v - c.voices) * 0x7654321;
     }
-    pattern = -1; fade = FULL; block_at = TICK;
+    pattern = -1; block_at = TICK;
     channels[0].voices[0].wave.at = channels[0].voices[0].wave.at2 = 26049; // where PICO-8's own sound at the start leaves it
 }
 

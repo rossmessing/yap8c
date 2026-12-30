@@ -143,6 +143,8 @@ There are eight questions, each with its own tools.
 | Does one function do the same? | Small carts that print results (`tests/ref`), random ones (`fuzz.py`) | Text | `check_probes.sh`, `check_draw.sh`, `fuzz.py` |
 | Does it take as long? | Carts that time things with `stat(1)` (`calibrate.py`), and all kinds of slow main loops | Cycles; how long each picture stays | `check_costs.sh`, `check_pace.py`, the `timing` and `start` tests |
 | Does it sound the same? | Carts that export their sounds (`sound_carts.py`), or call `sfx()` and `music()` as games do (`live_carts.py`) | Samples; `stat()` at every frame | `check_sound.sh` |
+| Is it right to the tick, when sounds follow or interrupt each other? | Small carts (`tests/heard`) | Samples | `exact_sound.py` |
+| Do whole games sound the same? | The same recordings of plays, once more with sound | Loudness of 24 bands of frequencies, 21 times a second | `replay_sound.py --again` |
 | Do whole games play the same? | Recordings of plays, or made-up presses (`replay.py`) | A number for every new picture | `replay.py --again` |
 | Do two devices stay together? | Two processes (`twin.cpp`), two RetroArches (`netplay.py`) | None needed: both have to agree | `check_twins.sh` |
 | Can a save state do harm? | Damaged states, in the box (`boxed.cpp`) | None needed: the program survives | `check_boxed.sh` |
@@ -176,8 +178,10 @@ picture as a number, and presses keys.
 | --- | --- | --- |
 | Carts in `tests/ref`, and costs | `tools/ask.sh [NAME...]` | `build/probes/NAME.ref` |
 | Sound | `tools/ask_sound.sh NAME...` | `build/snd/ref` |
+| Carts in `tests/heard` | `tools/exact_sound.py --ask [NAME...]` | `build/snd/heard` |
 | Pacing | `tools/check_pace.py --ask` | `build/pace` |
 | A game | `tools/replay.py FILE`, or `--made-up CART` | `build/replay/NAME.their` |
+| The sound of games already asked | `tools/replay_sound.py --ask [NAME...]` | `build/replay/sound` |
 | Any cart in a folder under `build/` | `tools/vm_steady.sh DIR OUT NAME...` | `OUT/NAME.ref` |
 
 Answers are kept, so checking takes seconds and needs no PICO-8. `ask.sh` without names asks only what is new or has changed.
@@ -215,7 +219,9 @@ Each of these was learned the hard way:
    two. The kinds are the functions called `k_...` in it.
 4. *It runs too fast or too slow*: `stat(1)` around the suspect, in both. Costs belong next to the function that has them.
 5. *A sound*: `build/yap8c_sfx CART.p8 REF_PREFIX -v N` shows the ticks that differ. `live_carts.py` has carts for
-   what `sfx()` and `music()` do as a game runs.
+   what `sfx()` and `music()` do as a game runs. For a whole game, `tools/replay_sound.py NAME` says at which seconds it sounds
+   different, and `CHANNELS=1` makes `yap8c_replay` print what each channel plays there. Cut that down to a cart of a few notes, best
+   with the sawtooth wave, and put it into `tests/heard`. After an improvement in games, run `tools/replay_sound.py --keep`.
 
 One picture more or less, or one that comes a frame later, is usually pacing and not drawing. Known ones are in the README, under
 "Known limits".
@@ -266,7 +272,7 @@ Each file starts with what it does and how to call it. The programs marked * are
 
 - **Run a cart**: `run`* (prints what the cart prints), `host` in `tests/`* (a tiny RetroArch, which saves and loads all the time),
   `replay`* (a recording), `check_carts.sh` (a whole folder)
-- **Compare with PICO-8**: `check*.sh`, `check_pace.py`, `ask.sh`, `ask_sound.sh`, `replay.py`, `fuzz.py`, `sweep`*, `syntax_carts.py`, `calibrate.py`, `sfx`*,
+- **Compare with PICO-8**: `check*.sh`, `check_pace.py`, `ask.sh`, `ask_sound.sh`, `replay.py`, `fuzz.py`, `sweep`*, `syntax_carts.py`, `calibrate.py`, `sfx`*, `exact_sound.py`, `replay_sound.py`, `heard`* (how different two recordings sound),
   `sound_carts.py`, `live_carts.py`, `live_compare.py`, `probe.sh`, `same_order.sh`, `compare_draw.py`, `timing_check.p8`
 - **Compare with ourselves**: `same_as.sh`, `twin`* and `check_twins.sh`, `netplay.py`, `fuzz`* and `check_fuzz.sh`, `hash`* (other computers), `spread`* (the option for slow devices)
 - **Compare cores**: `cores`* (any PICO-8 core), `watch`* and `frames`* (their pictures), `seeded.py` and `cpu_carts.py` (carts that go
@@ -277,8 +283,8 @@ Each file starts with what it does and how to call it. The programs marked * are
 
 ## What is still missing
 
-- Pictures and pace of games are compared, but not their sound. `replay` can write it (`SOUND=file`), and PICO-8's could
-  be recorded in step.
+- The sound of games is compared by loudness of frequencies, as noise is random and PICO-8 starts sounds a tick sooner or later.
+  What it can't tell apart: a different noise of the same colour, and which of two sounds began first.
 - The mouse, the keyboard, and buttons read from memory are not replayed.
 - Costs of circles and ovals are fitted, not understood.
 - Nothing checks speed. A change that makes the core twice as slow would only be noticed on a handheld.

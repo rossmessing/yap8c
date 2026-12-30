@@ -18,7 +18,7 @@ static FILE *out;
 static int shown;
 typedef void (*Callback)(void *, uint8_t *, int);
 typedef struct { int freq; uint16_t format; uint8_t channels, silence; uint16_t samples, padding; uint32_t size; Callback callback; void *userdata; } Spec;
-static Spec spec; static int paused = 1; static double due;
+static Spec spec; static int paused = 1; static double due; static long played; /* samples written to WATCH_SOUND */
 int SDL_OpenAudio(Spec *want, Spec *have) { spec = *want; spec.size = spec.samples * spec.channels * 2; spec.silence = 0; if (have) *have = spec; return 0; }
 void SDL_PauseAudio(int on) { paused = on; }
 void SDL_LockAudio(void) {}
@@ -38,16 +38,17 @@ static void pass(double ms)
     /* Also for the time that reading the clock took. A picture takes 16.79 ms on this clock and should get 1/60 s of sound. */
     due += spec.freq * (now_ms - heard) / 1000 * (1000 / 60. / 16.79);
     heard = now_ms;
-    n = (int)due; due -= n; n *= spec.channels * 2;
+    n = (int)due; if (getenv("WATCH_BLOCKS")) n -= n % spec.samples; /* in blocks, as a real sound card asks for it */
+    due -= n; n *= spec.channels * 2;
     if (n > 0 && n <= (int)sizeof buf) {
         /* WATCH_SOUND: a file for all sound, from 1 s on this clock */
         static FILE *sound; static int asked;
         spec.callback(spec.userdata, buf, n);
         if (!asked++ && getenv("WATCH_SOUND")) {
             sound = fopen(getenv("WATCH_SOUND"), "wb");
-            fprintf(stderr, "sound %d Hz, format %x, %d channels, from %d\n", spec.freq, spec.format, spec.channels, (int)(now_ms - ms));
+            fprintf(stderr, "sound %d Hz, format %x, %d channels, blocks of %d, from %d\n", spec.freq, spec.format, spec.channels, spec.samples, (int)(now_ms - ms));
         }
-        if (sound) fwrite(buf, 1, n, sound);
+        if (sound) { fwrite(buf, 1, n, sound); played += n / 2 / spec.channels; }
     }
 }
 uint32_t SDL_GetTicks(void) { now_ms += 0.0005; return (uint32_t)now_ms; }
@@ -83,7 +84,7 @@ int SDL_UpdateTexture(void *t, const void *q, const void *px, int pitch)
         up = 2166136261u; for (x = 0; x < 16384; ++x) up = (up ^ pic[x]) * 16777619u;
         up_since = now_ms; if (playing) ++fresh;
         if (from < 0) { hash = getenv("WATCH_HASH") != 0; from = getenv("WATCH_FROM") ? atoi(getenv("WATCH_FROM")) : 0; count = getenv("WATCH_COUNT") ? atoi(getenv("WATCH_COUNT")) : hash ? 0 : 1 << 30; }
-        if (hash) { uint32_t h = 2166136261u, d = h; for (x = 0; x < 16384; ++x) { h = (h ^ pic[x]) * 16777619u; if (x & 6 || x >> 7 & 3) d = (d ^ pic[x]) * 16777619u; } fprintf(stderr, "pic %08x %d %08x\n", h, (int)now_ms, d); /* the last one without the dots: see replay.py */ }
+        if (hash) { uint32_t h = 2166136261u, d = h; for (x = 0; x < 16384; ++x) { h = (h ^ pic[x]) * 16777619u; if (x & 6 || x >> 7 & 3) d = (d ^ pic[x]) * 16777619u; } fprintf(stderr, "pic %08x %d %08x %ld\n", h, (int)now_ms, d, played); /* d is without the dots: see replay.py */ }
         if (n >= from && n - from < count) fwrite(pic, 1, sizeof pic, out);
     }
     ++shown;

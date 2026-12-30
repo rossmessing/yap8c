@@ -11,6 +11,7 @@ Carts that a cart asks for come along, from the folder it is in. Give the record
 them as one. Not replayed: the mouse, the keyboard, and carts that read buttons from memory."""
 import bisect, os, random, re, shutil, subprocess, sys, time
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); B = R + "/build"; O = B + "/replay"
+from pictures import pics, compare
 CARTS = os.environ.get("CARTS", B + "/carts")
 SHIM = '''do local t,e,f,n,p,m,d=t,split"%s",flr,0,1,0,{} local function g() while t()>=e[p] do local o=m m=e[p+1] for i=0,13 do if m&~o&1<<i!=0 then d[i]=e[p] end end p+=2 end if t()>=%s then extcmd("set_title","stop watching") end end
 function btn(i,l) g() if (not i) return m
@@ -101,26 +102,6 @@ cp {os.path.dirname(cart) + "/*" if cart else f"{O}/{name}.p8"} .; {e} LD_PRELOA
 
 def ours(name, play, large, env={}, cart=None):
     open(f"{O}/{name}.our", "wb").write(subprocess.run([B + "/yap8c_replay", "--show" if large else "--free", cart or f"{O}/{name}.p8", play], capture_output=True, env=dict(os.environ, PICS=f"{O}/{name}.our.raw", **{k: str(v) for k, v in dict({"COUNT": 0}, **env).items()})).stdout)
-
-def pics(f): return [l.split()[1:] for l in open(f, errors="replace") if l.startswith("pic ")]
-
-def compare(a, b):
-    """Places where the lists part: (index in a, index in b, how many of each). A picture that only one of them showed is passed over."""
-    # When a cart first uses the extra colours, PICO-8 puts faint dots over the next few pictures, once.
-    dots = 0; same = lambda x, y: x[0] == y[0] or (dots < 6 and x[2] == y[2])
-    skip = len(a) > 1 and a[0][2] == '5f74cdc5' and (not b or a[1][0] != b[0][0]); a = a[skip:] # black, before the cart draws
-    # PICO-8's own logo comes first, perhaps after a black screen that looks like the cart's.
-    k = max(range(min(60, len(b))), key=lambda k: sum(same(x, y) for x, y in zip(a[:8], b[k:])), default=0)
-    i, j = 0, k; out = []
-    while i < len(a) and j < len(b):
-        if same(a[i], b[j]): dots += a[i][0] != b[j][0]; i += 1; j += 1; continue
-        if dots < 6 and j and b[j][2] == b[j - 1][2]: dots += 1; j += 1; continue # the same once more, with or without them
-        for n in range(1, 120): # the nearest place where three in a row agree again
-            hit = [(x, n - x) for x in range(n + 1) if i + x + 3 <= len(a) and j + n - x + 3 <= len(b) and all(same(a[i + x + c], b[j + n - x + c]) for c in range(3))]
-            if hit: break
-        else: out.append((i + skip, j, len(a) - i, len(b) - j)); break
-        out.append((i + skip, j, *hit[0])); i += hit[0][0]; j += hit[0][1]
-    return out
 
 def go(play):
     p = read(play); name = re.sub(r"[^A-Za-z0-9_-]", "_", os.path.basename(play).rsplit(".", 1)[0]); cart = find(p["cart"])

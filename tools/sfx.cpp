@@ -4,6 +4,7 @@
 // last one left the wave, so that place is looked for first. OURS=prefix: writes our samples. HEARD=1: also how different they sound, in decibels: the
 // mean difference of 24 bands of pitch, moment by moment while there is sound ("now") and over the whole sound ("overall"), and in brackets
 // the most between runs of ours that only differ in their random numbers.
+#include "bands.h"
 #include "cart.h"
 #include "sound.h"
 #include <algorithm>
@@ -36,37 +37,6 @@ static void render(int n, uint32_t at, uint32_t at2, int ticks, std::vector<int>
     for (int t = 0; t < ticks; ++t) { s->tick(ram.data(), b, false); std::copy(b, b + 183, out.begin() + t * 183); }
 }
 
-// Loudness in 24 bands as wide as the ear's, for every 46 ms.
-using Bands = std::array<double, 24>;
-static std::vector<Bands> bands(const std::vector<int> &v, size_t from)
-{
-    constexpr int N = 2048;
-    static const int edge[25] = {20, 100, 200, 300, 400, 510, 630, 770, 920, 1080, 1270, 1480, 1720, 2000, 2320, 2700, 3150, 3700, 4400, 5300, 6400, 7700, 9000, 10000, 11025};
-    std::vector<Bands> out;
-    for (size_t at = from; at < v.size(); at += N / 2) {
-        std::vector<std::complex<double>> f(N);
-        for (int i = 0, j = 0; i < N; ++i) {
-            f[size_t(j)] = at + size_t(i) < v.size() ? v[at + size_t(i)] * (.5 - .5 * std::cos(6.283185307 * i / N)) : 0;
-            int bit = N / 2; while (j & bit) { j ^= bit; bit /= 2; } j |= bit;
-        }
-        for (int m = 2; m <= N; m *= 2) for (int k = 0; k < m / 2; ++k) {
-            const auto w = std::polar(1., -6.283185307 * k / m);
-            for (int i = k; i < N; i += m) { const auto a = f[size_t(i)], b = f[size_t(i + m / 2)] * w; f[size_t(i)] = a + b; f[size_t(i + m / 2)] = a - b; }
-        }
-        Bands e{};
-        for (int k = 1, b = 0; k < N / 2; ++k) { while (b < 23 && k * 22050. / N >= edge[b + 1]) ++b; e[size_t(b)] += std::norm(f[size_t(k)]) / N; }
-        out.push_back(e);
-    }
-    return out;
-}
-// Bands much quieter than the loudest one, or than speech, count as silent.
-static double apart(const Bands &a, const Bands &b)
-{
-    double top = 3e5, sum = 0; int n = 0;
-    for (int i = 0; i < 24; ++i) top = std::max({top, a[size_t(i)], b[size_t(i)]});
-    for (int i = 0; i < 24; ++i) if (a[size_t(i)] > top / 3000 || b[size_t(i)] > top / 3000) { sum += std::abs(10 * std::log10((a[size_t(i)] + top / 3000) / (b[size_t(i)] + top / 3000))); ++n; }
-    return n ? sum / n : 0;
-}
 static std::pair<double, double> heard(const std::vector<Bands> &a, const std::vector<Bands> &b)
 {
     double now = 0; Bands x{}, y{}; int loud = 0;

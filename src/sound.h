@@ -13,7 +13,7 @@ struct Sound {
     struct Tone {               // what one channel should sound like during one tick
         int32_t step;           // how far the wave moves each sample, 65536 being all of it
         int32_t volume;         // 7 * 4096 is the loudest
-        int32_t pitch;          // the note, in 256ths of a key, before vibrato
+        int32_t pitch;          // the note, in parts of a key (KEY in sound.cpp), before vibrato
         int32_t wobble;         // vibrato, in 128ths
         uint8_t wave;           // 0..7, or 8 + n for the waveform drawn in sound n
         uint8_t key, buzz, detune, noiz, reverb, dampen;

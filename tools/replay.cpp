@@ -1,7 +1,7 @@
 // yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
 // yap8c_replay cart play          : plays a recording (src/play.h) again, and tells where it stops going the same way
 // yap8c_replay --free cart play   : only the saved numbers and the length come from the recording, for a cart that
-//                                   brings its own buttons (tools/replay.py). Prints "pic HASH TICK" for each new
+//                                   brings its own buttons (tools/replay.py). Prints "pic HASH TICK HASH SAMPLES" for each new
 //                                   picture, as sdl_watch.c does. PICS=file FROM=n COUNT=n keeps some whole.
 // The third number leaves out the places where PICO-8 puts dots of its own: see replay.py.
 // yap8c_replay --show cart play   : both
@@ -55,6 +55,7 @@ int main(int argc, char **argv)
     Core &c = m->core();
     seed_random(c, play.seed);
     if (show) c.mouse_x = -21; // where PICO-8 thinks the mouse is, when sdl_watch.c runs it
+    if (const char *n = std::getenv("NOISE")) for (auto &h : c.sound.channels) for (auto &v : h.voices) v.wave.random ^= uint32_t(std::atoi(n)) * 0x9e3779b9u; // other random numbers in the sound
     size_t next = 0, check = 0, wrong = 0;
     uint8_t down[2] = {0, 0}, stale[2] = {0, 0}; // stale: down since before this cart started, which it does not see
     // KEYS=file: for each press, how many new pictures came since the one before, which picture is up, for how many
@@ -107,12 +108,22 @@ int main(int argc, char **argv)
     std::FILE *pics = std::getenv("PICS") ? std::fopen(std::getenv("PICS"), "wb") : nullptr;
     const int from = std::getenv("FROM") ? std::atoi(std::getenv("FROM")) : 0, count = std::getenv("COUNT") ? std::atoi(std::getenv("COUNT")) : 1 << 30;
     std::FILE *sound = std::getenv("SOUND") ? std::fopen(std::getenv("SOUND"), "wb") : nullptr; // 16 bits, 22050 Hz
+    const bool channels = std::getenv("CHANNELS"); // print what each plays, its own sound and the music, when it changes
+    std::string channels_were;
     static uint8_t last[128 * 128];
     int shown = 0;
+    size_t played = 0; // samples
     // Slow frames take longer than the cart's clock says, so there is time to spare.
     for (uint32_t tick = 0; now60() < play.end && !c.finished && tick < play.end * 8 + 600; ++tick) {
         m->tick();
         if (sound) std::fwrite(c.heard, sizeof c.heard[0], c.heard_count, sound);
+        played += size_t(c.heard_count);
+        if (channels) {
+            std::string now = "pattern " + std::to_string(c.sound.pattern) + " fade " + std::to_string(c.sound.fade >> 20);
+            for (const auto &h : c.sound.channels) now += " | " + std::to_string(h.sfx.sfx) + " " + std::to_string(h.music.sfx) + (h.music.ended ? "x" : "");
+            if (now != channels_were) std::printf("channels %zu %.2f s: %s\n", played, double(played) / 22050, now.c_str());
+            channels_were = now;
+        }
         std::fwrite(m->output.data(), 1, m->output.size(), stdout);
         if (steps) printed += lines();
         m->output.clear();
@@ -128,7 +139,7 @@ int main(int argc, char **argv)
         std::memcpy(last, now, sizeof now);
         uint32_t h = 2166136261u, d = h;
         for (int i = 0; i < 128 * 128; ++i) { h = (h ^ now[i]) * 16777619u; if (i & 6 || i >> 7 & 3) d = (d ^ now[i]) * 16777619u; }
-        std::printf("pic %08x %u %08x\n", unsigned(h), unsigned(tick), unsigned(d));
+        std::printf("pic %08x %u %08x %zu\n", unsigned(h), unsigned(tick), unsigned(d), played);
         if (pics && shown >= from && shown - from < count) std::fwrite(now, 1, sizeof now, pics);
         ++shown;
     }

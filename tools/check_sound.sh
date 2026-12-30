@@ -5,7 +5,7 @@
 # than the numbers below. After an improvement, change them. What each sound does is in build/snd/out_NAME.txt.
 cd "$(dirname "$0")/.."; D=build/snd
 [ -d $D/ref ] || { echo "no recordings: run tools/ask_sound.sh"; exit 77; }
-known="wave 56 1.0 buzz 56 1.2 det1 56 1.0 det2 56 1.0 filt 27 .4 fx 59 .2 cust 43 1.0 rand 7 1.6 keys 64 .1 eff 38 .1 phase 56 .2 slide 12 .2 tune 24 1.2 inst 53 1.5"
+known="wave 56 1.0 buzz 56 1.2 det1 56 1.0 det2 56 1.0 filt 27 .4 fx 63 .1 cust 43 1.0 rand 7 1.6 keys 64 .1 eff 41 .1 phase 56 .2 slide 39 .1 tune 39 1.2 inst 57 1.5"
 live=0; [ $# -gt 0 ] || python3 tools/live_compare.py --check > $D/live.txt || live=1 # what sfx() and music() do as a cart runs
 [ $# -gt 0 ] && rm -f $D/live.txt; [ -f $D/live.txt ] && cat $D/live.txt
 [ $# -gt 0 ] || set -- $(echo $known | tr ' ' '\n' | grep '[a-z]')
