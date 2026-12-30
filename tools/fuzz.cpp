@@ -5,6 +5,7 @@
 #include "arena.h"
 #include "files.h"
 #include "machine.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
