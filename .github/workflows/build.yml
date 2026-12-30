@@ -56,6 +56,7 @@ jobs:
   hostile: # made-up carts in a build that notices bad memory use, and damaged states in the box
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env: {CC: clang, CXX: clang++} # check_fuzz.sh uses options that gcc doesn't have
     steps:
       - uses: actions/checkout@v4
       - run: tools/check_fuzz.sh

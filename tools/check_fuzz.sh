@@ -2,6 +2,7 @@
 # Runs made-up carts, and damaged copies of the ones in build/carts, in a build that notices bad memory use. See fuzz.cpp.
 # check_fuzz.sh [SEED [SECONDS]]: without a seed always the same ones. Another seed, such as $RANDOM, finds other things.
 cd "$(dirname "$0")/.." || exit 1
+export ASAN_OPTIONS=detect_leaks=0 # as on a Mac, which can't: the program ends in the middle of things
 B=build/asan; O=build/check/fuzz; mkdir -p $O; rm -f $O/*
 cmake -S . -B $B -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize=function,vptr,alignment -fno-omit-frame-pointer -DYAP8C_GUARD=65536" > /dev/null || exit 1
 cmake --build $B -j8 --target yap8c_fuzz > $O/build.txt 2>&1 || { grep error $O/build.txt; exit 1; }
