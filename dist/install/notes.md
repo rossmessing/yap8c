@@ -1,6 +1,6 @@
 The first version of yap8c for download: a PICO-8 core for RetroArch that aims to behave like PICO-8 0.2.7, including where games slow down.
 
-It is a pre-release. It has been played on Android, muOS (RG Cube XX) and the Mac. On Windows and Linux PCs only the automatic tests have run so far.
+It is a pre-release. During development it was played on Android, muOS (RG Cube XX) and the Mac. On Windows and Linux PCs only automatic tests have run so far.
 
 | For | Download |
 | --- | --- |
