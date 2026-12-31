@@ -54,6 +54,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: "${{ matrix.name }}", path: yap8c_libretro.so, if-no-files-found: error}
 
+  old-gcc: # libretro's Linux builds use gcc 9
+    runs-on: ubuntu-24.04
+    container: gcc:9
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -j4 platform=unix CC=gcc CXX=g++
+
   hostile: # made-up carts in a build that notices bad memory use, and damaged states in the box
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -178,7 +186,7 @@ jobs:
           done
 
   package: # the zips that people download, made on every push so that a release holds no surprise
-    needs: [box, linux, hostile, windows, windows-i686, android, apple, portable, portable-runs]
+    needs: [box, linux, old-gcc, hostile, windows, windows-i686, android, apple, portable, portable-runs]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

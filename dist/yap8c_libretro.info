@@ -4,7 +4,7 @@ authors = "yap8c contributors"
 supported_extensions = "p8|png"
 corename = "yap8c"
 categories = "Game engine"
-license = "GPLv3"
+license = "GPL-3.0-or-later"
 permissions = ""
 display_version = "0.1"
 
