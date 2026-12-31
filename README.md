@@ -56,7 +56,9 @@ For H700 handhelds with muOS: `tools/build_cube.sh`, then `tools/install_cube.sh
 
 `tools/check.sh` builds yap8c and runs every check in about a minute. Most of them compare it with answers from your own copy of
 PICO-8: what functions return and draw, how many cycles they take, how sounds sound, and every picture of whole games. PICO-8
-is only run and observed, never disassembled. Its files, its answers and other people's carts must not be committed.
+is only run and observed, never disassembled or changed. To run it without a screen and in step, small stand-ins outside of it take the place of the
+clock, screen, sound and keys that it gets from the SDL library. Its files, its recorded output and other people's carts must not be
+committed. What the repository does have is short results that we measured, such as cycle counts and frame timings, in the code and in a few tests.
 
 [Working on yap8c](docs/development.md) explains the code, the checks, and how to do common changes.
 
@@ -126,8 +128,10 @@ GPL-3.0-or-later. Includes [z8lua](https://github.com/samhocevar/z8lua) by Sam H
 (Lua, MIT; `fix32.h` and `lpico8lib.c`, WTFPL), modified by `tools/patch_z8lua.py`, which
 also says which version we started from.
 [Eris](https://github.com/fnuecke/eris) by Florian Nuecke (MIT) is used only by the
-benchmark. The random number generator and circles follow zepto8 (WTFPL). PNG reading is
-[LodePNG](https://github.com/lvandeve/lodepng) (zlib licence). The font is CC-0.
+benchmark. The random number generator, circles and the unpacking of carts follow
+[zepto8](https://github.com/samhocevar/zepto8) by Sam Hocevar (WTFPL). PNG reading is
+[LodePNG](https://github.com/lvandeve/lodepng) (zlib licence). PICO-8's font is by Joseph White (zep), who released it as
+CC-0. Our table of it comes from [Picante8](https://github.com/MustardOS/picante8).
 `src/box/box_core.c` was made with [zig](https://ziglang.org) and wasm2c from
 [wabt](https://github.com/WebAssembly/wabt) (Apache 2.0). It holds parts of the C and C++ libraries that come with zig:
 wasi-libc with musl, and LLVM's libc++, libc++abi and compiler-rt. Their licences are in `third_party/box_libraries`.

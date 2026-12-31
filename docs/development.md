@@ -11,9 +11,9 @@ How the core is built, how we find out whether it behaves like PICO-8, and what 
 Three rules explain most of what looks odd:
 
 1. **PICO-8 is the specification.** When the manual, other emulators and PICO-8 0.2.7 disagree, PICO-8 is right, including
-   its mistakes. We run it and look at what it does. We never take it apart, and nothing that comes out of it goes into
-   the repository: not its files, its answers, its pictures, nor other people's carts. All of that lives in `build/`. What we
-   learned from it is in the code, as numbers and rules, and a few tests expect such numbers.
+   its mistakes. We run it and look at what it does. We never take it apart or change it. Its files, its recorded
+   output (text, pictures, sound) and other people's carts stay out of the repository, in `build/`. What we learned from it is in
+   the code, as numbers and rules. A few tests, and `tools/timing_check.p8`, hold short results measured in PICO-8 to compare with.
 2. **The whole machine is one block of memory.** Anything that affects what the player sees or hears next has to be in it,
    or save states, rewind, run-ahead and netplay go wrong.
 3. **Time is counted, not measured.** Every instruction and every call costs as many virtual cycles as in PICO-8. The same
@@ -170,8 +170,8 @@ Then there is what PICO-8 can't tell us, in `tests/`, run by `ctest`:
 ### Asking PICO-8
 
 You need your own copy. `tools/vm_setup.sh` makes a small Linux machine (on a Mac with an ARM processor) and puts nothing of
-PICO-8 anywhere else. In it PICO-8 runs without a screen, together with `sdl_watch.c`. That one replaces the clock with a
-counted one, so that answers don't depend on how busy the computer is, and PICO-8 doesn't have to wait. It writes down each new
+PICO-8 anywhere else. In it PICO-8 runs without a screen, together with `sdl_watch.c`. That one stands in for
+parts of the SDL library, outside of PICO-8's own program: it replaces the clock with a counted one, so that answers don't depend on how busy the computer is, and PICO-8 doesn't have to wait. It writes down each new
 picture as a number, and presses keys.
 
 | To ask | Use | Answers go to |
