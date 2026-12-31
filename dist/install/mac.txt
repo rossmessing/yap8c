@@ -1,0 +1,7 @@
+1. Close RetroArch.
+2. In Finder choose Go > Go to Folder and enter: ~/Library/Application Support/RetroArch
+3. Put yap8c_libretro.dylib into its "cores" folder and yap8c_libretro.info into its "info" folder.
+4. In RetroArch: Load Core > PICO-8 (yap8c), then Load Content > your cart.
+
+It runs on Macs with Apple and Intel processors. The file is not signed with an Apple developer account, so macOS may
+block it the first time. If you trust it, allow it under System Settings > Privacy & Security, and load the core again.

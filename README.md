@@ -12,6 +12,9 @@ Written with Claude, an AI assistant. Directed and play-tested by Ross Messing, 
 **Status: playable, with sound.** Cartridges (`.p8`, `.p8.png`), graphics, sound, music,
 controls, mouse, saves, multi-cart games, save states and rewind work.
 
+**Download:** the [releases](https://github.com/rossmessing/yap8c/releases) have it for Windows, Mac, Linux, Android and muOS handhelds.
+Unpack the one for your device and follow the `README.txt` inside.
+
 Two ideas set it apart:
 
 1. **One-block machines.** The Lua heap, PICO-8 RAM and counters live in one aligned

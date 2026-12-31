@@ -3,6 +3,7 @@ name: build
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -119,7 +120,10 @@ jobs:
           done
           vtool -show out/yap8c_libretro_ios.dylib | grep -w IOS
           vtool -show out/yap8c_libretro_tvos.dylib | grep -w TVOS
+          lipo -create out/yap8c_libretro_arm64.dylib out/yap8c_libretro_x86_64.dylib -output out/yap8c_libretro.dylib # for people to download
           lipo -info out/*.dylib
+          codesign -f -s - out/yap8c_libretro.dylib && codesign -v out/yap8c_libretro.dylib # no account, only what Apple's processors insist on
+          build/yap8c_host out/yap8c_libretro.dylib tests/lua/play.p8 1200
       - name: Save states on a simulated iPhone
         run: |
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
@@ -131,3 +135,70 @@ jobs:
           xcrun simctl spawn "$id" "$PWD/sim/yap8c_hostile_test" "$PWD/sim"
       - uses: actions/upload-artifact@v4
         with: {name: apple, path: out, if-no-files-found: error}
+
+  portable: # for old and new Linux systems, and for muOS handhelds: what people download
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: zig, as named in tools/make_box.py
+        run: |
+          mkdir "$RUNNER_TEMP/made"; cd "$RUNNER_TEMP/made"
+          curl -fsSLo zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  zig.tar.xz" | sha256sum -c
+          tar xf zig.tar.xz; echo "$PWD/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"
+      - run: |
+          for a in x86_64 aarch64; do
+            t=$a-linux-gnu.2.28; mkdir -p out/$a
+            make -j4 platform=unix OBJ_DIR=obj/$a TARGET=out/$a/yap8c_libretro.so CC="zig cc -target $t" CXX="zig c++ -target $t" LDFLAGS=-Wl,-z,nodelete
+            zig c++ -target $t -std=c++17 -O2 -w -o out/$a/host tests/host.cpp -ldl
+          done
+          tools/build_cube.sh core; mkdir out/muos; cp build/cube/yap8c_libretro.so out/muos/
+          sha1sum out/*/*.so
+      - uses: actions/upload-artifact@v4
+        with: {name: portable, path: out, if-no-files-found: error}
+
+  portable-runs: # do they start on Debian 10, of 2019?
+    needs: portable
+    strategy:
+      matrix:
+        include:
+          - {os: ubuntu-24.04, host: x86_64, cores: x86_64}
+          - {os: ubuntu-24.04-arm, host: aarch64, cores: aarch64 muos}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: portable, path: out}
+      - run: |
+          chmod +x out/*/host
+          for c in ${{ matrix.cores }}; do
+            docker run --rm -v "$PWD:/y:ro" -w /y debian:10 out/${{ matrix.host }}/host out/$c/yap8c_libretro.so tests/lua/play.p8 1200
+          done
+
+  package: # the zips that people download, made on every push so that a release holds no surprise
+    needs: [box, linux, hostile, windows, windows-i686, android, apple, portable, portable-runs]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {path: in}
+      - run: TAG=${{ github.ref_type == 'tag' && github.ref_name || '' }} tools/package.sh in out
+      - uses: actions/upload-artifact@v4
+        with: {name: package, path: out, if-no-files-found: error}
+
+  release: # a tag such as v0.1 makes a draft, which only we see until somebody publishes it
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: package, path: out}
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease --title "yap8c ${GITHUB_REF_NAME#v}" --notes-file dist/install/notes.md out/*
+        env: {GH_TOKEN: "${{ github.token }}"}

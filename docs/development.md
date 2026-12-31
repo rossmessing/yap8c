@@ -266,6 +266,15 @@ then `tools/ask.sh` with all names. It tells for each how much is "not as before
 `Makefile` and `jni/` are for libretro's build machines. A new file in `src/` is found by them, but has to be added to
 `CMakeLists.txt`.
 
+### Making a release
+
+1. Raise the version in `dist/yap8c_libretro.info` and in `libretro.cpp` (`library_version`), and rewrite `dist/install/notes.md`.
+2. Push, and try the zips that GitHub made (`package`, in the run under Actions). `tools/package.sh` makes them, with the texts in `dist/install`.
+3. Push a tag with that version, such as `v0.1`. GitHub builds everything again, runs the tests and makes a **draft** release, as a pre-release.
+4. Look at the draft, then press Publish.
+
+The downloads for Linux and muOS are made with zig, so that they start on old systems too. The `portable-runs` job tries them on Debian 10.
+
 ## All the tools
 
 Each file starts with what it does and how to call it. The programs marked * are built along with the core, as `build/yap8c_NAME`.

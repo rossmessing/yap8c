@@ -1,0 +1,6 @@
+1. Close RetroArch.
+2. Open RetroArch's folder (often C:\RetroArch-Win64).
+3. Put yap8c_libretro.dll into its "cores" folder and yap8c_libretro.info into its "info" folder.
+4. In RetroArch: Load Core > PICO-8 (yap8c), then Load Content > your cart.
+
+This is for the 64-bit RetroArch. Nobody has played this version on Windows yet, so reports are welcome.

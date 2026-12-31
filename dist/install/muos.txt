@@ -1,0 +1,7 @@
+For H700 handhelds with muOS, such as the RG Cube XX. The option "Spread out heavy frames" is on from the start.
+
+1. Copy this folder to the device, for example to the SD card.
+2. Sign in to the device with SSH, go to the folder and run: sh install.sh
+3. Choose yap8c as the core for your PICO-8 folder or cart.
+
+The script says at its top which three files it adds, and how to undo it.

@@ -1,0 +1,7 @@
+1. Unpack the zip and find the file for your device: arm64-v8a for nearly all, armeabi-v7a for old ones,
+   x86_64 for some emulators. Keep the file's name as it is.
+2. In RetroArch: Load Core > Install or Restore a Core, and choose yap8c_libretro_android.so.
+3. If .p8 files don't show up, turn off Settings > File Browser > Filter Unknown Extensions.
+4. Load Core > yap8c, then Load Content > your cart.
+
+If a game doesn't keep up, try the core option "Spread out heavy frames".
