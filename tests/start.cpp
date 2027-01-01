@@ -58,6 +58,18 @@ int main()
         hold(2, 0);
         expect("pressed after run()", hold(10, 32), "48");
     }
+    // A press is seen right after the wait it comes in, by PICO-8's loop and by the cart's own.
+    for (int tick = 20; tick < 24; ++tick) {
+        auto seen = [&](const std::string &code) {
+            auto m = std::make_unique<Machine>();
+            m->load("n=0 function see() n+=1 if btnp(5) then poke(0x4300,n) end end " + code);
+            for (int i = 0; i < 40; ++i) { m->press(0, i >= tick && i < tick + 4 ? 32 : 0); m->tick(); }
+            return std::to_string(m->core().ram[0x4300]);
+        };
+        const std::string normal = seen("function _update() see() end");
+        expect("own loop", seen("while true do see() flip() end"), normal);
+        expect("loop in _init", seen("function _init() while true do see() flip() end end function _update() end"), normal);
+    }
     // How many updates each of the first pictures has, in a cart that comes first and in one started by run().
     {
         auto updates = [&](const std::string &work, const std::string &draw, int again = 0) { // 1: run() before the first frame, 2: in the first update

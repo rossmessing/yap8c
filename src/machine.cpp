@@ -599,6 +599,9 @@ void Machine::run()
         }
     }
     else {
+        // The cart's own flip() waits first and reads the buttons then. Inside _update and _draw the clock stands still.
+        if (c.request == FLIPPED) sample(!c.stepped);
+        c.request = NOTHING;
         c.share = c.spent = (c.fps == 60 ? 1 : 2) * c.steps;
         // Normally at once. Spread out, the picture and the clock keep the same pace, but a heavy
         // frame's picture comes a little later, and no host frame has more than its share to do.
@@ -633,8 +636,6 @@ void Machine::run()
             else open_menu();
         }
         c.holding = 0;
-        if (c.request == FLIPPED) sample(!c.stepped); // inside _update and _draw the clock stands still
-        c.request = NOTHING;
         c.wait = over ? (c.share - c.spent % c.share) % c.share : c.spent > c.used ? c.spent - c.used : 0;
         // PICO-8 shows a picture when its time is over. At full speed there is no need to wait for that, but
         // near slow frames, which are always shown late, the pictures would come unevenly.
@@ -687,18 +688,19 @@ void Machine::run_menu()
     lua_rawgeti(L, -1, row);
     if (lua_isfunction(L, -1)) {
         global_State *g = G(L);
-        const uint32_t cpu = g->cpu, limit = g->cpulimit, was = g->preempting;
+        const uint32_t cpu = g->cpu, limit = g->cpulimit, was = g->preempting, asked = c.request;
         g->cpu = 0;
         g->cpulimit = CYCLES_PER_SECOND; // plenty. luaG_overtime stops one that never ends.
         g->preempting = 0;
         g->stuck = 0;
+        c.request = NOTHING;
         lua_pushinteger(L, int(hit & 0x73));
         if (lua_pcall(L, 1, 1, 0) == LUA_OK) stay = lua_toboolean(L, -1);
         g->cpu = cpu;
         g->cpulimit = limit;
         g->preempting = was;
         g->stuck = 0;
-        if (c.request == FLIPPED) c.request = NOTHING;
+        if (c.request <= FLIPPED) c.request = asked; // the cart may still wait in its own flip()
         if (c.request > FLIPPED) { lua_settop(L, 0); close(); change_cart(); return; }
     }
     lua_settop(L, 0);
