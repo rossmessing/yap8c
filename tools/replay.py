@@ -168,11 +168,13 @@ def again(name):
     elif os.path.exists(cart): free = b"stop watching" in open(cart, "rb").read()
     if not os.path.exists(cart): return None
     f = f"{O}/{name}.again"
-    try: open(f, "wb").write(subprocess.run([B + "/yap8c_replay", "--free" if free else "--show", cart, play], capture_output=True, timeout=100, env=dict(os.environ, PICS=os.devnull, COUNT="0", DATE=str(int(os.path.getmtime(f"{O}/{name}.their"))))).stdout)
+    try: open(f, "wb").write(subprocess.run([B + "/yap8c_replay", "--free" if free else "--show", cart, play], capture_output=True, timeout=100, env=dict(os.environ, PICS=os.devnull, COUNT="0", DATE=str(int(os.path.getmtime(f"{O}/{name}.their"))), **({"MASK": "1"} if os.path.isdir(folder) else {}))).stdout)
     except subprocess.TimeoutExpired: return [999, 0]
-    a, b = pics(f), pics(f"{O}/{name}.their"); os.remove(f)
+    a, b = pics(f), pics(f"{O}/{name}.their"); stopped = b"error: cart:" in open(f, "rb").read(); os.remove(f)
     if len(b) < 60: return None # PICO-8 couldn't play it
     d = compare(a, b)
+    # The cart stopped with an error, and in PICO-8 at the same picture: there only the cursor blinks from then on.
+    if stopped and d and d[-1][0] >= len(a) - 2 and len({x[0] for x in b[d[-1][1] + 1:]}) < 5: d.pop()
     return [len(d) if a else 999, len(a), d[0][0] if d else -1]
 
 def all_again(names, accept):
