@@ -10,7 +10,7 @@ import array, os, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); B = R + "/build"; O = B + "/snd/heard"; T = 183
 START = 96208 # where a cart begins in PICO-8's recording
-KNOWN = {"cut1": 19, "cut2": 8, "fades": 4, "back1": 2, "back2": 2, "first1": 2, "first2": 6, "slides": 6, "faint_in": 5} # nearly all one sample, where a sawtooth jumps
+KNOWN = {"cut1": 19, "cut2": 8, "fades": 4, "back1": 2, "back2": 2, "first1": 2, "first2": 6, "slides": 6, "faint_in": 4, "parts": 100} # nearly all one sample, where a sawtooth jumps. In parts a few cuts come a tick later in PICO-8
 LOUD = {"fades"} # sound without a break, where one early tick shifts all that follows: only how loud it is, 8 ticks at a time
 
 def ask(n):
@@ -33,21 +33,27 @@ def check(n):
     begins = [t for t in range(1, size) if loud[t] and not any(loud[max(0, t - 20):t])]; bad = []; ticks = 0
     for k, b in enumerate(begins):
         e = begins[k + 1] - 20 if k + 1 < len(begins) else size; best = None
+        def off(t, shift): u, v = x[t * T:t * T + T], y[(t + shift) * T:(t + shift) * T + T]; return rms([p - q for p, q in zip(u, v)]) > 25 + .015 * rms(v)
         for shift in (0, -1, 1, -2, 2):
-            off = [t for t in range(b, e) for u, v in [(x[t * T:t * T + T], y[(t + shift) * T:(t + shift) * T + T])] if rms([p - q for p, q in zip(u, v)]) > 25 + .015 * rms(v)]
-            if best is None or len(off) < len(best): best = off
+            l = [t for t in range(b, e) if off(t, shift)]
+            if best is None or len(l) < len(best): best, at = l, shift
+        if len(best) > 2: # a second sound that cuts the first short can be a tick early or late too
+            for shift in (at - 1, at + 1):
+                l = best[:1] + [t for t in range(best[0] + 1, e) if off(t, shift)]
+                if len(l) < len(best): best = l
         ticks += e - b; bad += best
     return ticks, bad
 
-os.makedirs(O, exist_ok=True); a = sys.argv[1:]; asking = a[:1] == ["--ask"]
-names = a[asking:] or sorted(f[:-3] for f in os.listdir(R + "/tests/heard") if f.endswith(".p8"))
-if asking:
-    with ThreadPoolExecutor(5) as e: list(e.map(ask, names))
-with ThreadPoolExecutor(6) as e: r = list(e.map(check, names))
-worse = missing = 0
-for n, x in zip(names, r):
-    if not x: print(f"{n}: no recording of this version of the cart. Run tools/exact_sound.py --ask {n}"); missing += 1; continue
-    over = len(x[1]) > KNOWN.get(n, 0) or x[0] < 100; worse += over
-    print(f"{n}: {len(x[1])} of {x[0]} ticks differ" + (f", WORSE than the {KNOWN.get(n, 0)} we know of: tick " + " ".join(map(str, x[1][:12])) if over else ""))
-print(f"{len(names) - missing - worse} of {len(names)} carts play as in PICO-8")
-sys.exit(1 if worse else 77 if missing else 0)
+if __name__ == "__main__":
+    os.makedirs(O, exist_ok=True); a = sys.argv[1:]; asking = a[:1] == ["--ask"]
+    names = a[asking:] or sorted(f[:-3] for f in os.listdir(R + "/tests/heard") if f.endswith(".p8"))
+    if asking:
+        with ThreadPoolExecutor(5) as e: list(e.map(ask, names))
+    with ThreadPoolExecutor(6) as e: r = list(e.map(check, names))
+    worse = missing = 0
+    for n, x in zip(names, r):
+        if not x: print(f"{n}: no recording of this version of the cart. Run tools/exact_sound.py --ask {n}"); missing += 1; continue
+        over = len(x[1]) > KNOWN.get(n, 0) or x[0] < 100; worse += over
+        print(f"{n}: {len(x[1])} of {x[0]} ticks differ" + (f", WORSE than the {KNOWN.get(n, 0)} we know of: tick " + " ".join(map(str, x[1][:12])) if over else ""))
+    print(f"{len(names) - missing - worse} of {len(names)} carts play as in PICO-8")
+    sys.exit(1 if worse else 77 if missing else 0)

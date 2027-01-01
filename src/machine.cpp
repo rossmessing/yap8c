@@ -66,7 +66,7 @@ struct Header {
 static uint32_t layout()
 {
     // The first number is a revision: raise it when saved tables or fields change their meaning.
-    const uint32_t sizes[] = {18, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
+    const uint32_t sizes[] = {19, sizeof(void *), sizeof(Core), sizeof(global_State), sizeof(lua_State),
                               sizeof(TValue), sizeof(Node), sizeof(Proto), sizeof(CallInfo), OP_EXTRAARG,
                               // sizes alone can stay the same when a field is added
                               offsetof(Core, ticks), offsetof(Core, looped), offsetof(Core, saving), offsetof(Core, held), offsetof(Core, clock), offsetof(Core, mouse_x), offsetof(Core, name),

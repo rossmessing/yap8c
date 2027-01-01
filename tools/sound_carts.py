@@ -80,6 +80,39 @@ c = [sfx([note(24, 0, 7), note(36, 0, 7, 1), note(30, 0, 7, 1)], sp) for sp in (
 for i in range(8):
     for n in (note(24, i, 7, 0, 1), note(34, i, 7, 0, 1), note(48, i, 7, 2, 1), note(0, i, 7, 0, 1), note(63, i, 7, 0, 1)): c.append(sfx([n] * 4, 8))
 SETS["part"] = c
+# Every sound atom (a wave with an effect) followed by every other, at keys and volumes drawn by lot, each pair after a silence.
+# Then all 107 combinations of filters, with ten such pairs each. The first sound of a cart shows how long PICO-8 waits before it.
+r = random.Random(9); A = [(w, f) for w in W for f in range(8)]; K = (0, 12, 19, 24, 31, 36, 43, 50, 57, 63); V = (1, 3, 5, 7)
+def pairs(l, **filters):
+    return sfx([n for a, b in l for n in (note(r.choice(K), a[0], r.choice(V), a[1]), note(r.choice(K), b[0], r.choice(V), b[1]), note(0, 0, 0))], r.choice((3, 5, 8, 11)), **filters)
+def split(name, l, size=63):
+    for i in range(0, len(l), size): SETS[name + str(i // size + 1)] = [sfx([note(24, 3, 7)], 8)] + l[i:i + size]
+P = [(a, b) for a in A for b in A]; r.shuffle(P)
+split("pairs", [pairs(P[i:i + 10]) for i in range(0, len(P), 10)])
+split("filters", [pairs([(a, r.choice(A)) for a in r.sample(A, 10)], noiz=n, buzz=b, detune=d, reverb=e, dampen=m) for n in (0, 1) for b in (0, 1) for d in range(3) for e in range(3) for m in range(3) if n + b + d + e + m])
+# Every effect inside an instrument with every effect outside it, for instruments that end, run long and loop
+for n, (speed, loop) in enumerate(((2, (0, 0)), (7, (0, 0)), (3, (0, 4)), (1, (1, 3)))):
+    c = [sfx([note(k, 0, v, i) for k, v in ((24, 7), (28, 7), (31, 5), (36, 7))], speed, *loop) for i in range(8)]
+    SETS["inside" + str(n + 1)] = c + [sfx([m for f in range(h, h + 4) for m in (note(24, i, 7, 0, 1), note(31, i, 5, f, 1), note(28, i, 5, f, 1), note(28, i, 7, f, 1), note(28, i, 7, f, 1), note(0, 0, 0))], sp) for i in range(8) for sp in (5, 16) for h in (0, 4)]
+# From an instrument with one filter to one with another, inside sounds with filters of their own, for each wave
+F = [{}, dict(buzz=1), dict(detune=1), dict(detune=2), dict(reverb=1), dict(reverb=2), dict(dampen=1), dict(dampen=2)]
+for w in W:
+    l = [(i, j) for i in range(8) for j in range(8)]
+    SETS["among" + str(w)] = [sfx([note(24, w, 7)] * 32, 8, **f) for f in F] + [sfx([m for i, j in l[g:g + 6] for m in (note(24, i, 7, 0, 1), note(31, i, 5, 0, 1), note(31, j, 5, 0, 1), note(19, j, 7, 0, 1), note(0, 0, 0))], 4, **f) for f in (F[0], F[6], F[4], F[2], F[1]) for g in range(0, 64, 6)]
+# and instruments made by lot: two atoms, filters and a loop
+for n in range(6):
+    c = []
+    for j in range(8):
+        a, b = r.choice(A), r.choice(A)
+        c.append(sfx([note(r.choice((12, 24, 36)), a[0], 7, a[1] if j else 0), note(r.choice((12, 24, 36)), b[0], 5, b[1]), note(24, b[0], 3), note(24, 0, 6)], r.choice((1, 2, 4, 7)), *r.choice(((0, 0), (0, 2), (1, 2), (0, 4))), buzz=r.choice((0, 0, 1)), detune=r.choice((0, 0, 1, 2)), reverb=r.choice((0, 0, 1, 2)), dampen=r.choice((0, 0, 1, 2))))
+    for _ in range(56):
+        l = []
+        for _ in range(10):
+            a = r.randrange(8); b = a if r.random() < .5 else r.randrange(8)
+            l += [note(r.choice((12, 24, 31, 40)), a, 5, r.randrange(8), 1), note(r.choice((12, 24, 31, 40)), b, 5, r.randrange(8), 1), note(0, 0, 0)]
+        c.append(sfx(l, r.choice((3, 8, 11, 16))))
+    SETS["mixed" + str(n + 1)] = c
+SETS["loops"] = [sfx([note(k, 0, 7, f) for k in (24, 31, 36, 43, 28, 33)], sp, *l) for f in range(1, 8) for sp, l in ((1, (1, 2)), (1, (0, 4)), (1, (0, 3)), (2, (0, 3)), (3, (1, 4)), (5, (2, 4)), (9, (1, 3)), (12, (0, 6)))]
 if __name__ == "__main__":
     for name, s in SETS.items():
         s = (s + [sfx([], 1)] * 64)[:64]

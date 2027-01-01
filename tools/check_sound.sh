@@ -5,7 +5,8 @@
 # than the numbers below. After an improvement, change them. What each sound does is in build/snd/out_NAME.txt.
 cd "$(dirname "$0")/.."; D=build/snd
 [ -d $D/ref ] || { echo "no recordings: run tools/ask_sound.sh"; exit 77; }
-known="wave 56 1.0 buzz 56 1.2 det1 56 1.0 det2 56 1.0 filt 27 .4 fx 63 .1 cust 43 1.0 rand 7 1.6 keys 64 .1 eff 41 .1 phase 56 .2 slide 39 .1 tune 39 1.2 inst 57 1.5"
+known="wave 56 1.0 buzz 56 1.2 det1 56 1.0 det2 56 1.0 filt 27 .4 fx 63 .1 cust 48 .5 rand 9 1.3 keys 64 .1 eff 41 .1 phase 56 .2 slide 40 .1 tune 61 1.1 inst 63 .2"
+known="$known among0 63 .1 among1 63 .1 among2 63 .1 among3 63 .1 among4 63 .1 among5 63 .1 among7 63 .1 filters1 64 .1 filters2 46 .1 inside1 40 .1 inside2 40 .1 inside3 40 .1 inside4 36 .1 loops 55 .1 mixed1 64 .1 mixed2 64 .1 mixed3 64 .1 mixed4 64 .1 mixed5 64 .1 mixed6 64 .1 pairs1 64 .1 pairs2 64 .1 pairs3 64 .1 pairs4 64 .1 pairs5 63 .1" # every atom, pair, filter and instrument
 live=0; [ $# -gt 0 ] || python3 tools/live_compare.py --check > $D/live.txt || live=1 # what sfx() and music() do as a cart runs
 [ $# -gt 0 ] && rm -f $D/live.txt; [ -f $D/live.txt ] && cat $D/live.txt
 [ $# -gt 0 ] || set -- $(echo $known | tr ' ' '\n' | grep '[a-z]')

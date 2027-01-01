@@ -17,7 +17,8 @@ struct Sound {
         int32_t wobble;         // vibrato, in 128ths
         uint8_t wave;           // 0..7, or 8 + n for the waveform drawn in sound n
         uint8_t key, buzz, detune, noiz, reverb, dampen;
-        uint8_t after, after_dampen; // the filters that stay when the sound has ended
+        uint8_t after, after_dampen; // the filters of the sound itself, without its instrument. They stay when it has ended
+        uint8_t part_dampen;    // of the instrument
     };
     struct Wave {               // where each channel's waves have got to
         uint32_t at, at2;
@@ -30,11 +31,13 @@ struct Sound {
         uint8_t sub, released, ended, full; // full: plays all its notes, whatever its length
         uint32_t note;          // goes on past 32, in silence, once a loop is released
         uint8_t key_was, volume_was, speed;
+        uint8_t late;           // jumped into its loop after one tick
         uint32_t ticks;         // since it started
     };
     struct Voice {
         Track part;             // the sound used as an instrument
         uint8_t part_key;
+        uint8_t last_key, last_volume; // of the note played last
         Tone tone;
         Wave wave;
     };
@@ -45,6 +48,7 @@ struct Sound {
         uint8_t lost;           // to the cart's own sounds: the music stays away until it starts again
         int16_t rest[TICK / 2 + 1]; // for half speed: what the next tick will repeat
         int32_t damp[2];
+        uint8_t echoed, damped; // the echo of the tick before, and the dampening of its instrument
         uint32_t echo_at;
         int16_t echo[732];
     };
