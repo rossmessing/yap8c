@@ -14,8 +14,27 @@ static const char *layout;         // the button option, or none
 static bool changed;
 static std::string names;          // what A and B are called
 static unsigned pressed = 99;
+static unsigned options_version;   // 0: as RetroArch before 2019
+static std::string options;        // the options in the older way of writing them
 static bool env(unsigned cmd, void *data)
 {
+    if (cmd == RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION) { *static_cast<unsigned *>(data) = options_version; return options_version > 0; }
+    if (cmd == RETRO_ENVIRONMENT_SET_VARIABLES) {
+        options.clear();
+        for (auto *v = static_cast<const retro_variable *>(data); v->key; ++v) options += std::string(v->key) + "=" + v->value + "\n";
+        return true;
+    }
+    if (cmd == RETRO_ENVIRONMENT_SET_CORE_OPTIONS) { // written as the older way would have it, if everything is there
+        options.clear();
+        for (auto *o = static_cast<const retro_core_option_definition *>(data); o->key; ++o) {
+            bool found = false;
+            options += std::string(o->key) + "=" + o->desc + "; " + o->default_value;
+            for (auto *v = o->values; v->value; ++v)
+                if (std::strcmp(v->value, o->default_value)) options += std::string("|") + v->value; else found = true;
+            options += found && o->info && *o->info ? "\n" : " INCOMPLETE\n";
+        }
+        return true;
+    }
     if (cmd == RETRO_ENVIRONMENT_GET_VARIABLE) {
         auto *v = static_cast<retro_variable *>(data);
         if (std::strcmp(v->key, "yap8c_buttons") || !layout) return false;
@@ -43,6 +62,10 @@ int main(int argc, char **argv)
     F(retro_set_audio_sample_batch); F(retro_init); F(retro_load_game); F(retro_run); F(retro_unload_game); F(retro_deinit);
     F(retro_reset); F(retro_serialize_size); F(retro_serialize); F(retro_unserialize); F(retro_get_memory_data); F(retro_get_memory_size);
     retro_set_environment(env);
+    const std::string plain = options;
+    options_version = 2;
+    retro_set_environment(env);
+    bool fine_options = options == plain && plain.find("yap8c_cpu=CPU speed; Accurate|2x (less slowdown)|4x (almost no slowdown)\n") != std::string::npos;
     retro_set_video_refresh([](const void *, unsigned, unsigned, size_t) {});
     retro_set_input_poll([] {});
     retro_set_input_state([](unsigned port, unsigned device, unsigned, unsigned id) -> int16_t { return !port && device == RETRO_DEVICE_JOYPAD && id == pressed; });
@@ -93,6 +116,7 @@ int main(int argc, char **argv)
     fine &= !retro_load_game(&none) && !retro_load_game(nullptr);
     retro_deinit();
     std::remove(path.c_str());
+    if (!fine_options) { std::printf("options differ:\n%s\n%s\n", plain.c_str(), options.c_str()); return 1; }
     if (!fine) { std::puts("restarting, reopening or states went wrong"); return 1; }
     std::string want = "<97,k4,><132,13,k40,><", got;
     for (int i = 0; i < 32; ++i) want += "49,";

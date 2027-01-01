@@ -65,7 +65,7 @@ committed. What the repository does have is short results that we measured, such
 
 [Working on yap8c](docs/development.md) explains the code, the checks, and how to do common changes.
 
-If a game looks or sounds wrong, a recording of it helps most. Make a folder `recordings` in `saves/yap8c`. While it is there,
+If a game looks or sounds wrong, [tell us](https://github.com/rossmessing/yap8c/issues/new/choose). A recording of it helps most. Make a folder `recordings` in `saves/yap8c`. While it is there,
 the core writes down every play: the buttons, the random seed and the saved numbers.
 
 ## Controls

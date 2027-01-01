@@ -1,0 +1,49 @@
+name: A game goes wrong
+description: It looks, sounds or plays differently than in PICO-8, doesn't start, or closes RetroArch.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for telling us! Please don't attach carts or PICO-8's own files. The name of the game, or its page, is enough.
+  - type: input
+    id: game
+    attributes:
+      label: Which game?
+      description: Its name and, if you know it, where to find it. If it happens in every game, say so.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what should happen?
+      description: Say where in the game it is. A screenshot or video helps. If you have PICO-8, does the game do the same there?
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Your device and system
+      placeholder: "RG Cube XX with muOS, or a PC with Windows 11"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of yap8c
+      description: RetroArch shows it at the bottom of its menu once a game runs. Please copy all of it.
+      placeholder: "yap8c 0.1 1a2b3c4d"
+    validations:
+      required: true
+  - type: input
+    id: options
+    attributes:
+      label: Core options you changed
+      description: Also say so if you used save states, rewind, run-ahead or netplay.
+  - type: textarea
+    id: recording
+    attributes:
+      label: A recording of the play
+      description: |
+        This helps most, because we can play it again and see what you saw. In RetroArch's saves folder, open `yap8c` and make a folder called `recordings` in it.
+        Start the game again and play until it goes wrong, then close the game. Drop the new `.txt` file here. It holds the name of the game's file,
+        the buttons you pressed, the random seed and what the game had saved. Nothing else. Delete the folder to stop recording.

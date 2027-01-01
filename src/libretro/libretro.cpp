@@ -35,10 +35,8 @@ static std::unique_ptr<Box> s_machine;
 static uint32_t s_boost = 1;
 static bool s_spread;
 #ifdef YAP8C_SPREAD_ON // builds for slow handhelds start with it on
-#define SPREAD_CHOICES "On|Off"
 static const bool s_spread_default = true;
 #else
-#define SPREAD_CHOICES "Off|On"
 static const bool s_spread_default = false;
 #endif
 static bool s_masks;
@@ -352,13 +350,31 @@ static void RETRO_CALLCONV keyboard(bool down, unsigned key, uint32_t character,
 void retro_set_environment(retro_environment_t env)
 {
     s_env = env;
-    static const retro_variable options[] = {
-        {"yap8c_buttons", "O and X buttons; O on A, X on B|O on B, X on A"},
-        {"yap8c_cpu", "CPU speed; Accurate|2x (less slowdown)|4x (almost no slowdown)"},
-        {"yap8c_spread", "Spread out heavy frames (for slow devices); " SPREAD_CHOICES},
-        {nullptr, nullptr},
+    // RetroArch stores the values as written here, so changing one resets that option for everybody who set it.
+    static retro_core_option_definition options[] = {
+        {"yap8c_buttons", "O and X buttons", "Which buttons of the controller are PICO-8's O and X.",
+            {{"O on A, X on B", nullptr}, {"O on B, X on A", nullptr}}, "O on A, X on B"},
+        {"yap8c_cpu", "CPU speed", "Accurate slows games down where PICO-8 does, and some are tuned around that. 2x and 4x give smoother play, but a few games then behave differently.",
+            {{"Accurate", nullptr}, {"2x (less slowdown)", nullptr}, {"4x (almost no slowdown)", nullptr}}, "Accurate"},
+        {"yap8c_spread", "Spread out heavy frames (for slow devices)", "Turn this on if the sound crackles or the picture stutters in demanding games. Fast devices don't need it.",
+            {{"Off", nullptr}, {"On", nullptr}}, s_spread_default ? "On" : "Off"},
+        {nullptr, nullptr, nullptr, {{nullptr, nullptr}}, nullptr},
     };
-    env(RETRO_ENVIRONMENT_SET_VARIABLES, const_cast<retro_variable *>(options));
+    unsigned version = 0;
+    if (env(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &version) && version >= 1) {
+        env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS, options);
+        return;
+    }
+    // Older frontends take "name; default|another" and show no explanations.
+    static std::string lines[3];
+    static retro_variable plain[4];
+    for (size_t i = 0; i < 3; ++i) {
+        lines[i] = std::string(options[i].desc) + "; " + options[i].default_value;
+        for (const retro_core_option_value *v = options[i].values; v->value; ++v)
+            if (std::strcmp(v->value, options[i].default_value)) lines[i] += std::string("|") + v->value;
+        plain[i] = {options[i].key, lines[i].c_str()};
+    }
+    env(RETRO_ENVIRONMENT_SET_VARIABLES, plain);
 }
 
 void retro_set_video_refresh(retro_video_refresh_t f) { s_video = f; }

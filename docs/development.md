@@ -266,6 +266,12 @@ then `tools/ask.sh` with all names. It tells for each how much is "not as before
 `Makefile` and `jni/` are for libretro's build machines. A new file in `src/` is found by them, but has to be added to
 `CMakeLists.txt`.
 
+### Branches
+
+Work happens on `work`. `main` is what players get: libretro's servers build whatever is pushed there, and RetroArch's updater hands it out.
+A change to the core's code also makes save states of the version before stop loading, and two players online need the same version.
+So changes reach `main` a batch at a time, after every check has passed.
+
 ### Making a release
 
 1. Raise the version in `dist/yap8c_libretro.info` and in `libretro.cpp` (`library_version`), and rewrite `dist/install/notes.md`.
