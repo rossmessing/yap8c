@@ -609,6 +609,9 @@ void Machine::run()
         const bool spread = c.spread && c.frames; // the first frame finds out how long frames are
         c.paid = spread ? c.spent : 1;
         g->cpulimit = spread ? slice : budget() * c.steps;
+        // After a frame that took more than half a host frame, this one is cut in even parts, not in a big and a small one: handhelds
+        // slow their processor down until it is just fast enough for the average, and then the big part comes late.
+        if (spread && c.spent > 1 && c.load > slice / 2) g->cpulimit = std::min(slice, c.load / c.spent + slice / 16);
         // Measured: starting a cart costs a little, and so does coming back from the cart's own flip().
         g->cpu = !c.frames ? timing::CART_START : c.stepped || !c.looped ? timing::AFTER_FLIP : 0;
         c.since = 0;
@@ -639,7 +642,7 @@ void Machine::run()
         c.wait = over ? (c.share - c.spent % c.share) % c.share : c.spent > c.used ? c.spent - c.used : 0;
         // PICO-8 shows a picture when its time is over. At full speed there is no need to wait for that, but
         // near slow frames, which are always shown late, the pictures would come unevenly.
-        if (over && c.frames) c.late = 60;
+        if ((over || (c.spread && c.share > 1 && c.load > slice / 2)) && c.frames) c.late = 60; // or cut in parts
         else if (c.late && c.share <= (c.fps == 60 ? 1 : 2)) --c.late;
         ++c.frames;
         c.unshown = c.late && c.wait && !c.paused;

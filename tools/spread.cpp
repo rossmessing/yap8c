@@ -39,7 +39,7 @@ int main(int argc, char **argv)
             for (int i = 0; i < std::atoi(argv[1]); ++i) {
                 if (!std::getenv("IDLE")) m->press(0, uint8_t((i / 20 % 3 == 1 ? 16 << (i / 60 % 2) : 0) | (i / 45 % 5 < 4 ? 1 << (i / 45 % 5) : 0)));
                 m->tick();
-                if (m->core().frames == last) continue;
+                if (m->core().frames == last || m->core().unshown) continue; // done, but not shown yet
                 last = m->core().frames;
                 m->video(p.data(), 128);
                 uint64_t h = 14695981039346656037ull;

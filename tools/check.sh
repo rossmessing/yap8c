@@ -1,10 +1,10 @@
 #!/bin/bash
 # Builds yap8c and runs every check that needs no new answers from PICO-8, in about a minute: check.sh [NAME...]
-# NAME is one or more of: tests probes sweep draw costs sound exact carts twins games heard pace fuzz boxed. A check without stored answers is
+# NAME is one or more of: tests probes sweep draw costs sound exact carts twins games heard pace fuzz boxed spread. A check without stored answers is
 # reported as NOT CHECKED, never as passed. The full output of each is in build/check/NAME.txt.
 cd "$(dirname "$0")/.." || exit 1
 O=build/check; mkdir -p $O
-all="tests probes sweep draw costs sound exact carts twins games heard pace fuzz boxed"
+all="tests probes sweep draw costs sound exact carts twins games heard pace fuzz boxed spread"
 [ $# -gt 0 ] || set -- $all
 for n in "$@"; do [[ " $all " == *" $n "* ]] || { echo "no check called $n. There are: $all"; exit 1; }; done
 [ -f build/CMakeCache.txt ] || cmake -S . -B build > $O/build.txt
@@ -25,6 +25,7 @@ one() {
         twins) tools/check_twins.sh;;
         fuzz) tools/check_fuzz.sh;;
         boxed) tools/make_box.py --check || exit 1; dirs=tests; [ -d build/carts ] && dirs="tests build/carts"; TICKS=300 WRECKS=10 tools/check_boxed.sh $dirs && FAST=1 TICKS=300 WRECKS=2 tools/check_boxed.sh $dirs;;
+        spread) [ -d build/carts ] || exit 77; (cd build/carts && ls | grep "\.p8" | tr '\n' '\0' | IDLE=1 xargs -0 -n 6 -P 5 ../yap8c_spread 900) | grep -v ^same | grep . && exit 1; echo "spread out, every game shows the same pictures, none much later";;
         pace) python3 tools/check_pace.py;;
         games) python3 tools/replay.py --again;;
         carts) [ -d build/carts ] || exit 77; tools/check_carts.sh build/carts 600;;
