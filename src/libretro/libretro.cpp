@@ -35,7 +35,8 @@ static retro_log_printf_t s_log;
 static std::unique_ptr<Box> s_machine;
 static uint32_t s_boost = 1;
 static bool s_spread;
-#ifdef YAP8C_SPREAD_ON // builds for slow handhelds start with it on
+// Builds for slow devices start with it on. ARM computers with plain Linux are mostly those, and elsewhere it does no harm.
+#if defined(YAP8C_SPREAD_ON) || (defined(__linux__) && !defined(__ANDROID__) && (defined(__aarch64__) || defined(__arm__)))
 static const bool s_spread_default = true;
 #else
 static const bool s_spread_default = false;

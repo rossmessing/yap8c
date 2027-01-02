@@ -51,9 +51,9 @@ If `.p8` files don't show up, turn off **Settings > File Browser > Filter Unknow
 files a core opens from its description file, and installing a core by hand leaves that out. On Android it lives in
 RetroArch's private folder, where we can't copy it. Loading the core first doesn't help. For a release, the description
 has to be in libretro's own collection (`dist/info` in libretro-super), so RetroArch can download it.
-For H700 handhelds with muOS: `tools/build_cube.sh`, then `tools/install_cube.sh`. That version starts with
-**Spread out heavy frames** on; the others start with it off. If you package yap8c for such a device, build it with
-`make platform=unix HANDHELD=1` for the same.
+For H700 handhelds with muOS: `tools/build_cube.sh`, then `tools/install_cube.sh`. Builds for Linux on
+ARM start with **Spread out heavy frames** on; the others start with it off. If you package yap8c for a slow device with
+another processor, build it with `make platform=unix HANDHELD=1` for the same.
 
 ### Is it right?
 

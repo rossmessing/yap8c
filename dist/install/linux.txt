@@ -6,4 +6,4 @@
 4. In RetroArch: Load Core > PICO-8 (yap8c), then Load Content > your cart.
 
 It needs glibc 2.17 or newer, so not Alpine. Nobody has played this version on a Linux PC yet, so reports are welcome.
-On a slow device, try the core option "Spread out heavy frames".
+On a slow device, try the core option "Spread out heavy frames". On ARM it is on from the start.
