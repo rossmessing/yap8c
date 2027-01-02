@@ -10,8 +10,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#define BOX_SIZE 0x4000000u // 64 MB, a power of two for BOX_AT. tools/make_box.py says the same to the linker
-#define BOX_STRIP 0x2000000u // 32 MB behind it that fixed parts of addresses can reach
+// Some handhelds have 100 MB in all and refuse a program that asks for most of that, even if it never uses it.
+#define BOX_SIZE 0x2000000u // 32 MB, a power of two for BOX_AT. tools/make_box.py says the same to the linker. Games use up to 12
+#define BOX_STRIP 0x1000000u // 16 MB behind it that fixed parts of addresses can reach
 #define BOX_STEPS 50000000 // times that loops go around in one call. Games stay under a million, the worst test cart under three
 #define BOX_DEPTH 2000      // functions in functions, for those that can go in circles. Games stay under 100. Each takes some of the real stack
 #define BOX_TABLE 4096      // functions that can be called by number

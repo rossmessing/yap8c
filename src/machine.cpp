@@ -93,7 +93,7 @@ static Core *new_block()
 {
     void *p = nullptr;
 #ifdef __wasm__ // in the box (src/box) there is only one, always in the same place
-    alignas(BLOCK) static char only[BLOCK];
+    alignas(65536) static char only[BLOCK]; // aligned to its size, it would leave holes as large
     p = only;
 #elif defined _WIN32
     if (HOME) p = VirtualAlloc(HOME, BLOCK, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);

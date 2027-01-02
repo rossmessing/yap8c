@@ -7,7 +7,7 @@ os.chdir(pathlib.Path(__file__).resolve().parent.parent)
 OUT = pathlib.Path('src/box/box_core.c')
 TMP = pathlib.Path('build/box')
 ZIG, WABT = '0.17.1', '1.0.42'  # other versions write other code. GitHub has the same ones: .github/workflows/build.yml
-MEMORY, STRIP = 0x4000000, 0x2000000  # BOX_SIZE and BOX_STRIP in runtime.h
+MEMORY, STRIP = 0x2000000, 0x1000000  # BOX_SIZE and BOX_STRIP in runtime.h
 LUA = sorted(pathlib.Path('third_party/z8lua').glob('*.c'))
 SOURCES = LUA + sorted(p for p in pathlib.Path('src').glob('*.cpp') if p.name != 'files.cpp') + \
     [pathlib.Path('third_party/lodepng/lodepng.cpp'), pathlib.Path('src/box/guest.cpp')]
