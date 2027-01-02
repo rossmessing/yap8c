@@ -5,6 +5,7 @@
 #include "files.h"
 #include "play.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -41,6 +42,35 @@ static const bool s_spread_default = false;
 #endif
 static bool s_masks;
 static size_t s_state_size;
+
+// ---- sound: PICO-8 makes 22050 samples a second, devices want about twice that. Left to the frontend it can come out harsh:
+// muOS sets RetroArch to repeat samples, which adds false high tones. So the samples in between are worked out here. ----
+
+static constexpr int BEFORE = 31; // samples of the past that takes
+struct Doubler {
+    float part[BEFORE + 1]; // how much each of 32 samples counts for the point in their middle: a sinc under a Kaiser window
+    Doubler()
+    {
+        auto bessel = [](double v) { double sum = 1, t = 1; for (int k = 1; k < 30; ++k) { t *= v * v / (4. * k * k); sum += t; } return sum; };
+        double sum = 0, d[BEFORE + 1];
+        for (int i = 0; i <= BEFORE; ++i) {
+            const double x = i - BEFORE / 2., r = x / (BEFORE / 2. + .5), angle = 3.14159265358979 * x;
+            sum += d[i] = std::sin(angle) / angle * bessel(7 * std::sqrt(1 - r * r));
+        }
+        for (int i = 0; i <= BEFORE; ++i) part[i] = float(d[i] / sum);
+    }
+    // From BEFORE old samples and then count new ones, twice as many for left and right
+    void run(const int16_t *in, size_t count, int16_t *out) const
+    {
+        for (size_t n = 0; n < count; ++n, ++in) {
+            float v = 0;
+            for (int i = 0; i <= BEFORE; ++i) v += part[i] * float(in[i]);
+            *out++ = in[BEFORE / 2]; *out++ = in[BEFORE / 2];
+            const int16_t between = int16_t(std::clamp(std::lround(v), -32768l, 32767l));
+            *out++ = between; *out++ = between;
+        }
+    }
+};
 
 static void say(retro_log_level level, const char *text)
 {
@@ -421,7 +451,7 @@ void retro_get_system_av_info(retro_system_av_info *i)
     i->geometry.base_height = i->geometry.max_height = 128;
     i->geometry.aspect_ratio = 1;
     i->timing.fps = 60;
-    i->timing.sample_rate = Sound::RATE;
+    i->timing.sample_rate = Sound::RATE * 2;
 }
 
 bool retro_load_game(const retro_game_info *game)
@@ -513,14 +543,21 @@ void retro_run()
         c.mouse_buttons |= 1;
     }
 
+    // The end of the last frame's sound. From the machine, as run-ahead and netplay go back in time
+    constexpr size_t MOST = sizeof c.heard / sizeof *c.heard;
+    int16_t sound[BEFORE + MOST] = {};
+    if (c.heard_count >= BEFORE && c.heard_count <= MOST) std::memcpy(sound, c.heard + c.heard_count - BEFORE, BEFORE * sizeof *sound);
     s_machine->tick();
     if (!s_machine->output.empty()) { say(RETRO_LOG_INFO, s_machine->output.c_str()); s_machine->output.clear(); }
     if (!s_machine->error.empty()) { say(RETRO_LOG_ERROR, s_machine->error.c_str()); s_machine->error.clear(); }
     if (s_machine->restarted) { s_machine->restarted = false; show("The game or a save state did something impossible, so the game was started again"); }
     s_video(s_machine->picture(), 128, 128, 128 * 2);
-    int16_t both[2 * (sizeof c.heard / sizeof *c.heard)]; // left and right
-    for (uint32_t i = 0; i < c.heard_count; ++i) both[i * 2] = both[i * 2 + 1] = c.heard[i];
-    s_audio(both, c.heard_count);
+    static const Doubler doubler;
+    int16_t both[MOST * 4];
+    const size_t count = std::min<size_t>(c.heard_count, MOST);
+    std::memcpy(sound + BEFORE, c.heard, count * sizeof *sound);
+    doubler.run(sound, count, both);
+    s_audio(both, count * 2);
     if (c.quit) { // "Quit" in a game's own menu. Not online, where this moment may still be taken back: there the game stops
         c.quit = 0;
         if (s_machine->own_clock) s_env(RETRO_ENVIRONMENT_SHUTDOWN, nullptr);

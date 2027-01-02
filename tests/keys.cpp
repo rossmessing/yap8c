@@ -7,6 +7,7 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <string>
+#include <vector>
 static std::string said;
 static retro_keyboard_callback keys;
 static void RETRO_CALLCONV note(retro_log_level, const char *f, ...) { char b[4096]; va_list a; va_start(a, f); std::vsnprintf(b, sizeof b, f, a); va_end(a); said += b; }
@@ -60,7 +61,7 @@ int main(int argc, char **argv)
 #define F(name) const auto name = reinterpret_cast<decltype(&::name)>(dlsym(so, #name))
     F(retro_set_environment); F(retro_set_video_refresh); F(retro_set_input_poll); F(retro_set_input_state);
     F(retro_set_audio_sample_batch); F(retro_init); F(retro_load_game); F(retro_run); F(retro_unload_game); F(retro_deinit);
-    F(retro_reset); F(retro_serialize_size); F(retro_serialize); F(retro_unserialize); F(retro_get_memory_data); F(retro_get_memory_size);
+    F(retro_get_system_av_info); F(retro_reset); F(retro_serialize_size); F(retro_serialize); F(retro_unserialize); F(retro_get_memory_data); F(retro_get_memory_size);
     retro_set_environment(env);
     const std::string plain = options;
     options_version = 2;
@@ -111,6 +112,27 @@ int main(int argc, char **argv)
         fine &= press(RETRO_DEVICE_ID_JOYPAD_A) == (swapped ? 32 : 16) && press(RETRO_DEVICE_ID_JOYPAD_B) == (swapped ? 16 : 32);
         fine &= press(RETRO_DEVICE_ID_JOYPAD_LEFT) == 1;
     }
+    // Sound: a second of a high note has as many samples as promised, and those in between lie on the curve, also from frame to frame
+    const std::string tune = "pico-8 cartridge // http://www.pico-8.com\nversion 42\n__lua__\nsfx(0)\nfunction _update60() end\n__sfx__\n00100000"
+        + [] { std::string n; for (int i = 0; i < 32; ++i) n += "39070"; return n; }() + "\n";
+    f = std::fopen(path.c_str(), "wb");
+    if (!f) return 2;
+    std::fwrite(tune.data(), 1, tune.size(), f); std::fclose(f);
+    retro_unload_game();
+    const retro_game_info note = {path.c_str(), tune.data(), tune.size(), nullptr};
+    fine &= retro_load_game(&note);
+    static std::vector<int16_t> sound;
+    retro_set_audio_sample_batch([](const int16_t *p, size_t n) { sound.insert(sound.end(), p, p + n * 2); return n; });
+    for (int i = 0; i < 60; ++i) retro_run();
+    retro_system_av_info av = {}; retro_get_system_av_info(&av);
+    bool smooth = av.timing.sample_rate == 44100 && sound.size() == 2 * 44100;
+    double off = 0, all = 0; // squares
+    for (size_t i = 6; i + 7 < sound.size(); i += 4) { // i: one in between, left
+        const double curve = (9. * (sound[i - 2] + sound[i + 2]) - sound[i - 6] - sound[i + 6]) / 16;
+        off += (sound[i] - curve) * (sound[i] - curve); all += curve * curve;
+        smooth &= sound[i] == sound[i + 1];
+    }
+    if (!smooth || all < 1e9 || off > all * .0012) { std::printf("sound: %g Hz, %zu samples, %g off of %g\n", av.timing.sample_rate, sound.size() / 2, off, all); return 1; }
     const retro_game_info none = {"/no/such/cart.p8", nullptr, 0, nullptr};
     retro_unload_game();
     fine &= !retro_load_game(&none) && !retro_load_game(nullptr);

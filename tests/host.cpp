@@ -39,6 +39,8 @@ static int s_loudest;
 static size_t audio(const int16_t *p, size_t n)
 {
     s_sound += n;
+    static std::FILE *to = std::getenv("SOUND") ? std::fopen(std::getenv("SOUND"), "wb") : nullptr; // 16 bits, 44100 Hz, left and right
+    if (to) std::fwrite(p, 4, n, to);
     s_heard = 2166136261u;
     for (size_t i = 0; i < n * 2; ++i) { s_heard = (s_heard ^ uint16_t(p[i])) * 16777619u; if (std::abs(int(p[i])) > s_loudest) s_loudest = std::abs(int(p[i])); }
     return n;

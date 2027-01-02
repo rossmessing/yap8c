@@ -197,6 +197,7 @@ void Box::look()
     std::memcpy(f.keys, m_seen.keys, sizeof f.keys);
     static_cast<Front &>(m_seen) = f;
     m_seen.ram = box_memory + f.ram_at;
+    std::memcpy(m_seen.heard, box_memory + f.heard_at, sizeof m_seen.heard); // after loading a state, too: the next frame's sound goes on from it
     seed = f.seed;
 }
 
@@ -272,7 +273,6 @@ void Box::tick()
         give();
         s_calls->box_tick(CORE);
         look();
-        std::memcpy(m_seen.heard, box_memory + m_seen.heard_at, sizeof m_seen.heard);
         std::memcpy(m_picture, place(m_seen.picture, sizeof m_picture), sizeof m_picture);
         if (!m_seen.output_size && !m_seen.error_size) return;
         const uint32_t much = 2 << 20; // a frame has 1 MB at most

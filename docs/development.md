@@ -25,7 +25,7 @@ Three rules explain most of what looks odd:
 
 | File | What it does |
 | --- | --- |
-| `src/libretro/libretro.cpp` | RetroArch's side: options, buttons, keyboard, files of saves, recordings, netplay guests |
+| `src/libretro/libretro.cpp` | RetroArch's side: options, buttons, keyboard, files of saves, recordings, netplay guests, and sound at 44100 Hz instead of PICO-8's 22050, as some devices (muOS) repeat samples to get there, which sounds harsh |
 | `src/machine.*` | The machine: loading a cart, running a frame, the pause menu, states, changing carts |
 | `src/timing.h` | What PICO-8's own main loop costs, and when a frame counts as slow |
 | `src/arena.*` | Memory inside the block. Lua gets all of its memory here |
