@@ -35,7 +35,8 @@ int main(int argc, char **argv)
         if (!same.restore(from.data(), from.size())) { std::puts("refused"); return 1; }
         go(same, 200);
         const std::string got = save(same, true);
-        if (got.compare(16, 8, to, 16, 8)) std::fputs("(another address: not compared)\n", stderr);
+        // Only 64-bit builds make addresses the same everywhere. With 32 bits the block may still get the same one by chance, but not the rest.
+        if (sizeof(void *) < 8 || got.compare(16, 8, to, 16, 8)) std::fputs("(other addresses: not compared)\n", stderr);
         else if (got != to) { std::puts("not the same bytes"); return 1; }
         CHECK(m.restore(from.data(), from.size())); // and this works anywhere
         CHECK(go(m, 200) == same.output);
