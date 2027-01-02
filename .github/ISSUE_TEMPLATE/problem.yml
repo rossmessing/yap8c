@@ -31,7 +31,7 @@ body:
     attributes:
       label: Version of yap8c
       description: RetroArch shows it at the bottom of its menu once a game runs. Please copy all of it.
-      placeholder: "yap8c 0.1 1a2b3c4d"
+      placeholder: "yap8c 0.2 1a2b3c4d"
     validations:
       required: true
   - type: input

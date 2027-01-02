@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: zig and wasm2c, as named in tools/make_box.py
         run: |
           mkdir "$RUNNER_TEMP/made"; cd "$RUNNER_TEMP/made"
@@ -45,13 +45,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - if: matrix.flags == '-m32'
         run: sudo apt-get update && sudo apt-get install -y g++-multilib
       - run: cmake -S . -B build -DCMAKE_CXX_FLAGS="${{ matrix.flags }}" -DCMAKE_C_FLAGS="${{ matrix.flags }}" && cmake --build build -j4
       - run: ctest --test-dir build --output-on-failure
       - run: make -j4 platform=unix CXX="g++ ${{ matrix.flags }}" CC="gcc ${{ matrix.flags }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: "${{ matrix.name }}", path: yap8c_libretro.so, if-no-files-found: error}
 
   old-gcc: # libretro's Linux builds use gcc 9
@@ -59,7 +59,7 @@ jobs:
     container: gcc:9
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: make -j4 platform=unix CC=gcc CXX=g++
 
   hostile: # made-up carts in a build that notices bad memory use, and damaged states in the box
@@ -67,7 +67,7 @@ jobs:
     timeout-minutes: 20
     env: {CC: clang, CXX: clang++} # check_fuzz.sh uses options that gcc doesn't have
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: tools/check_fuzz.sh
       - run: cmake -S . -B build && cmake --build build -j4 --target yap8c_boxed
       - run: WRECKS=5 TICKS=300 tools/check_boxed.sh tests/ref tests/scenes
@@ -80,40 +80,40 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_EXE_LINKER_FLAGS=-static
-      - run: cmake --build build -j4 --target yap8c_state_test yap8c_start_test yap8c_hostile_test yap8c_num_test yap8c_box_test yap8c_prints_test
-      - run: ctest --test-dir build --output-on-failure -R "^(state|start|hostile|num|box|prints)$"
+      - run: cmake --build build -j4 --target yap8c_state_test yap8c_start_test yap8c_hostile_test yap8c_num_test yap8c_box_test yap8c_prints_test yap8c_resample_test
+      - run: ctest --test-dir build --output-on-failure -R "^(state|start|hostile|num|box|prints|resample)$"
       - run: mingw32-make -j4 platform=win64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: windows-x64, path: yap8c_libretro.dll, if-no-files-found: error}
 
   windows-i686: # GitHub's Windows machines have no 32-bit compiler, so this is built on Linux and not run
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-i686
       - run: make -j4 platform=win32 CXX=i686-w64-mingw32-g++ CC=i686-w64-mingw32-gcc
       - run: file yap8c_libretro.dll | grep PE32 && i686-w64-mingw32-objdump -p yap8c_libretro.dll | grep retro_run
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: windows-i686, path: yap8c_libretro.dll, if-no-files-found: error}
 
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: $ANDROID_NDK_LATEST_HOME/ndk-build -j4 -C jni
       - run: for f in libs/*/libretro.so; do mv "$f" "$(dirname "$f")/yap8c_libretro_android.so"; done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: android, path: libs, if-no-files-found: error}
 
   apple:
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: cmake -S . -B build && cmake --build build -j4
       - run: ctest --test-dir build --output-on-failure
       - name: Mac, iPhone and iPad, Apple TV
@@ -141,14 +141,14 @@ jobs:
           xcrun simctl boot "$id" && xcrun simctl bootstatus "$id"
           xcrun simctl spawn "$id" "$PWD/sim/yap8c_state_test" "$PWD/tests/lua/torture.lua"
           xcrun simctl spawn "$id" "$PWD/sim/yap8c_hostile_test" "$PWD/sim"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: apple, path: out, if-no-files-found: error}
 
   portable: # for old and new Linux systems, and for muOS handhelds: what people download
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: zig, as named in tools/make_box.py
         run: |
           mkdir "$RUNNER_TEMP/made"; cd "$RUNNER_TEMP/made"
@@ -163,7 +163,7 @@ jobs:
           done
           tools/build_cube.sh core; mkdir out/muos; cp build/cube/yap8c_libretro.so out/muos/
           sha1sum out/*/*.so
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: portable, path: out, if-no-files-found: error}
 
   portable-runs: # do they start on Debian 10, of 2019?
@@ -176,8 +176,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with: {name: portable, path: out}
       - run: |
           chmod +x out/*/host
@@ -190,11 +190,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with: {path: in}
       - run: TAG=${{ github.ref_type == 'tag' && github.ref_name || '' }} tools/package.sh in out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: {name: package, path: out, if-no-files-found: error}
 
   release: # a tag such as v0.1 makes a draft, which only we see until somebody publishes it
@@ -205,8 +205,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with: {name: package, path: out}
       - run: gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease --title "yap8c ${GITHUB_REF_NAME#v}" --notes-file dist/install/notes.md out/*
         env: {GH_TOKEN: "${{ github.token }}"}

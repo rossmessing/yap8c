@@ -431,7 +431,7 @@ void retro_get_system_info(retro_system_info *i)
     i->library_name = YAP8C_NAME;
     // States and netplay need the same machine on both sides. RetroArch compares this and tells the players.
     static char version[24];
-    std::snprintf(version, sizeof version, "0.1 %08x", unsigned(Box::build()));
+    std::snprintf(version, sizeof version, "0.2 %08x", unsigned(Box::build()));
     i->library_version = version;
     i->valid_extensions = "p8|png";
     i->need_fullpath = true; // multi-cart games read the files beside them

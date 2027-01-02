@@ -6,7 +6,7 @@ corename = "yap8c"
 categories = "Game engine"
 license = "GPL-3.0-or-later"
 permissions = ""
-display_version = "0.1"
+display_version = "0.2"
 
 # Hardware Information
 manufacturer = "Lexaloffle"
