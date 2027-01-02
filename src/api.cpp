@@ -7,6 +7,9 @@
 #include "lualib.h"
 #include "lstate.h"
 #include "ldebug.h"
+#include "lgc.h"
+#include "ltable.h"
+#include "lvm.h"
 #include <cstring>
 
 extern const lua_CFunction yap8c_basecont[];
@@ -174,6 +177,23 @@ static void push_item(lua_State *L, int i)
 // What PICO-8 charges for a pass depends on whether it steps on, how many holes it skips, and if it is the end.
 static int all_next(lua_State *L)
 {
+    TValue *up = clCvalue(L->ci->func)->upvalue;
+    if (ttistable(up)) { // as below, straight from the table: some carts spend most of their time here
+        Table *t = hvalue(up);
+        int i = nvalue(up + 1).bits(), cost = -5;
+        const TValue *v = luaH_getint(t, i);
+        if (luaV_rawequalobj(v, up + 2)) { v = luaH_getint(t, ++i); cost = 0; }
+        if (ttisnil(v)) for (const int n = luaH_getn(t); ttisnil(v) && i <= n; cost += 21) v = luaH_getint(t, ++i);
+        setnvalue(up + 1, z8::fix32::frombits(i));
+        setobj(L, up + 2, v);
+        luaC_barrier(L, clCvalue(L->ci->func), v);
+        const bool end = ttisnil(v);
+        charge(L, end ? cost + 8 : cost);
+        if (end) return 0;
+        setobj2s(L, L->top, v);
+        ++L->top;
+        return 1;
+    }
     int i = lua_tonumber(L, lua_upvalueindex(2)).bits(); // as bits: tables can have more than 32767 items
     lua_settop(L, 0);
     push_item(L, i);
