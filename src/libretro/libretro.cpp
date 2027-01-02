@@ -1,6 +1,7 @@
 // yap8c - Copyright (C) 2026 yap8c contributors. GPL-3.0-or-later.
 // The RetroArch (libretro) side of yap8c.
 #include "libretro.h"
+#include "resample.h"
 #include "../box/box.h"
 #include "files.h"
 #include "play.h"
@@ -17,6 +18,9 @@
 #ifndef RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT // newer than our libretro.h
 #define RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT (72 | RETRO_ENVIRONMENT_EXPERIMENTAL)
 #define RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY 3
+#endif
+#ifndef RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE
+#define RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE (81 | RETRO_ENVIRONMENT_EXPERIMENTAL)
 #endif
 #ifndef RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX
 #define RETRO_ENVIRONMENT_GET_NETPLAY_CLIENT_INDEX (82 | RETRO_ENVIRONMENT_EXPERIMENTAL)
@@ -44,34 +48,13 @@ static const bool s_spread_default = false;
 static bool s_masks;
 static size_t s_state_size;
 
-// ---- sound: PICO-8 makes 22050 samples a second, devices want about twice that. Left to the frontend it can come out harsh:
-// muOS sets RetroArch to repeat samples, which adds false high tones. So the samples in between are worked out here. ----
-
-static constexpr int BEFORE = 31; // samples of the past that takes
-struct Doubler {
-    float part[BEFORE + 1]; // how much each of 32 samples counts for the point in their middle: a sinc under a Kaiser window
-    Doubler()
-    {
-        auto bessel = [](double v) { double sum = 1, t = 1; for (int k = 1; k < 30; ++k) { t *= v * v / (4. * k * k); sum += t; } return sum; };
-        double sum = 0, d[BEFORE + 1];
-        for (int i = 0; i <= BEFORE; ++i) {
-            const double x = i - BEFORE / 2., r = x / (BEFORE / 2. + .5), angle = 3.14159265358979 * x;
-            sum += d[i] = std::sin(angle) / angle * bessel(7 * std::sqrt(1 - r * r));
-        }
-        for (int i = 0; i <= BEFORE; ++i) part[i] = float(d[i] / sum);
-    }
-    // From BEFORE old samples and then count new ones, twice as many for left and right
-    void run(const int16_t *in, size_t count, int16_t *out) const
-    {
-        for (size_t n = 0; n < count; ++n, ++in) {
-            float v = 0;
-            for (int i = 0; i <= BEFORE; ++i) v += part[i] * float(in[i]);
-            *out++ = in[BEFORE / 2]; *out++ = in[BEFORE / 2];
-            const int16_t between = int16_t(std::clamp(std::lround(v), -32768l, 32767l));
-            *out++ = between; *out++ = between;
-        }
-    }
-};
+// The rate that the player works with, so that it has nothing to convert. Those that don't say mostly use 48000.
+static int s_rate = 48000;
+static void choose_rate()
+{
+    unsigned wanted = 0;
+    s_rate = s_env(RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE, &wanted) && wanted && wanted % 22050 == 0 ? 44100 : 48000;
+}
 
 static void say(retro_log_level level, const char *text)
 {
@@ -452,7 +435,8 @@ void retro_get_system_av_info(retro_system_av_info *i)
     i->geometry.base_height = i->geometry.max_height = 128;
     i->geometry.aspect_ratio = 1;
     i->timing.fps = 60;
-    i->timing.sample_rate = Sound::RATE * 2;
+    choose_rate();
+    i->timing.sample_rate = s_rate;
 }
 
 bool retro_load_game(const retro_game_info *game)
@@ -546,6 +530,7 @@ void retro_run()
 
     // The end of the last frame's sound. From the machine, as run-ahead and netplay go back in time
     constexpr size_t MOST = sizeof c.heard / sizeof *c.heard;
+    constexpr size_t BEFORE = Resampler::BEFORE;
     int16_t sound[BEFORE + MOST] = {};
     if (c.heard_count >= BEFORE && c.heard_count <= MOST) std::memcpy(sound, c.heard + c.heard_count - BEFORE, BEFORE * sizeof *sound);
     s_machine->tick();
@@ -553,12 +538,11 @@ void retro_run()
     if (!s_machine->error.empty()) { say(RETRO_LOG_ERROR, s_machine->error.c_str()); s_machine->error.clear(); }
     if (s_machine->restarted) { s_machine->restarted = false; show("The game or a save state did something impossible, so the game was started again"); }
     s_video(s_machine->picture(), 128, 128, 128 * 2);
-    static const Doubler doubler;
-    int16_t both[MOST * 4];
+    static const Resampler resampler;
+    int16_t both[Resampler::most(MOST) * 2];
     const size_t count = std::min<size_t>(c.heard_count, MOST);
     std::memcpy(sound + BEFORE, c.heard, count * sizeof *sound);
-    doubler.run(sound, count, both);
-    s_audio(both, count * 2);
+    s_audio(both, resampler.run(sound, count, s_rate, both));
     if (c.quit) { // "Quit" in a game's own menu. Not online, where this moment may still be taken back: there the game stops
         c.quit = 0;
         if (s_machine->own_clock) s_env(RETRO_ENVIRONMENT_SHUTDOWN, nullptr);

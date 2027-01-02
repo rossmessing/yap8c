@@ -84,6 +84,8 @@ if(APPLE)
 elseif(NOT WIN32)
   target_link_options(yap8c_libretro PRIVATE -Wl,--version-script=${CMAKE_SOURCE_DIR}/src/libretro/link.T)
 endif()
+add_executable(yap8c_resample_test tests/resample.cpp)
+add_test(NAME resample COMMAND yap8c_resample_test)
 add_executable(yap8c_host tests/host.cpp)
 target_link_libraries(yap8c_host ${CMAKE_DL_LIBS})
 add_executable(yap8c_cores tools/cores.cpp) # runs any PICO-8 core, for comparing them

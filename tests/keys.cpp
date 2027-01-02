@@ -15,6 +15,7 @@ static const char *layout;         // the button option, or none
 static bool changed;
 static std::string names;          // what A and B are called
 static unsigned pressed = 99;
+static unsigned wanted;            // the sound rate the player asks for, 0: it doesn't say
 static unsigned options_version;   // 0: as RetroArch before 2019
 static std::string options;        // the options in the older way of writing them
 static bool env(unsigned cmd, void *data)
@@ -51,6 +52,7 @@ static bool env(unsigned cmd, void *data)
         return true;
     }
     if (cmd == RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK) { keys = *static_cast<retro_keyboard_callback *>(data); return true; }
+    if (cmd == (81 | RETRO_ENVIRONMENT_EXPERIMENTAL)) { *static_cast<unsigned *>(data) = wanted; return wanted > 0; } // the sound rate
     if (cmd == RETRO_ENVIRONMENT_GET_LOG_INTERFACE) { static_cast<retro_log_callback *>(data)->log = note; return true; }
     return cmd == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT;
 }
@@ -118,14 +120,17 @@ int main(int argc, char **argv)
     f = std::fopen(path.c_str(), "wb");
     if (!f) return 2;
     std::fwrite(tune.data(), 1, tune.size(), f); std::fclose(f);
-    retro_unload_game();
     const retro_game_info note = {path.c_str(), tune.data(), tune.size(), nullptr};
-    fine &= retro_load_game(&note);
     static std::vector<int16_t> sound;
     retro_set_audio_sample_batch([](const int16_t *p, size_t n) { sound.insert(sound.end(), p, p + n * 2); return n; });
+    for (unsigned rate : {44100u, 48000u, 0u}) { // those that don't say get 48000
+    wanted = rate; sound.clear();
+    retro_unload_game();
+    fine &= retro_load_game(&note);
+    retro_system_av_info av = {}; retro_get_system_av_info(&av); // players ask once, after loading
     for (int i = 0; i < 60; ++i) retro_run();
-    retro_system_av_info av = {}; retro_get_system_av_info(&av);
-    bool smooth = av.timing.sample_rate == 44100 && sound.size() == 2 * 44100;
+    const unsigned due = rate ? rate : 48000;
+    bool smooth = av.timing.sample_rate == due && sound.size() == 2 * due;
     double off = 0, all = 0; // squares
     for (size_t i = 6; i + 7 < sound.size(); i += 4) { // i: one in between, left
         const double curve = (9. * (sound[i - 2] + sound[i + 2]) - sound[i - 6] - sound[i + 6]) / 16;
@@ -133,6 +138,7 @@ int main(int argc, char **argv)
         smooth &= sound[i] == sound[i + 1];
     }
     if (!smooth || all < 1e9 || off > all * .0012) { std::printf("sound: %g Hz, %zu samples, %g off of %g\n", av.timing.sample_rate, sound.size() / 2, off, all); return 1; }
+    }
     const retro_game_info none = {"/no/such/cart.p8", nullptr, 0, nullptr};
     retro_unload_game();
     fine &= !retro_load_game(&none) && !retro_load_game(nullptr);
