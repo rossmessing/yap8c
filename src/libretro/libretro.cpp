@@ -2,10 +2,12 @@
 // The RetroArch (libretro) side of yap8c.
 #include "libretro.h"
 #include "resample.h"
+#include "pace.h"
 #include "../box/box.h"
 #include "files.h"
 #include "play.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -18,6 +20,9 @@
 #ifndef RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT // newer than our libretro.h
 #define RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT (72 | RETRO_ENVIRONMENT_EXPERIMENTAL)
 #define RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY 3
+#endif
+#ifndef RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK
+#define RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK 62
 #endif
 #ifndef RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE
 #define RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE (81 | RETRO_ENVIRONMENT_EXPERIMENTAL)
@@ -50,6 +55,10 @@ static size_t s_state_size;
 
 // The rate that the player works with, so that it has nothing to convert. Those that don't say mostly use 48000.
 static int s_rate = 48000;
+static Pace s_pace;
+static double s_left; // for the resampler
+static bool s_paced; // whether to stretch the sound: only for players that don't watch over their reserve
+static double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 static void choose_rate()
 {
     unsigned wanted = 0;
@@ -452,6 +461,8 @@ bool retro_load_game(const retro_game_info *game)
     uint64_t quirks = RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE;
     s_env(RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS, &quirks);
 
+    s_paced = !s_env(RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK, nullptr);
+    s_pace = {}; s_left = 0;
     const std::string path = game->path;
     const size_t slash = path.find_last_of("/\\");
     const std::string folder = slash == std::string::npos ? "" : path.substr(0, slash + 1);
@@ -486,6 +497,7 @@ void retro_reset()
 void retro_run()
 {
     if (!s_machine) return;
+    if (s_paced) s_pace.begin(now_ms());
     Box::Seen &c = s_machine->core();
     bool changed = false;
     if (s_env(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &changed) && changed) read_options();
@@ -542,7 +554,11 @@ void retro_run()
     int16_t both[Resampler::most(MOST) * 2];
     const size_t count = std::min<size_t>(c.heard_count, MOST);
     std::memcpy(sound + BEFORE, c.heard, count * sizeof *sound);
-    s_audio(both, resampler.run(sound, count, s_rate, both));
+    const size_t points = resampler.run(sound, count, s_paced ? s_rate * s_pace.stretch() : s_rate, s_left, both);
+    if (s_paced && s_pace.fill) { static const int16_t silence[48000 / 60 * 2] = {}; for (int i = 0; i < Pace::QUIET; ++i) s_audio(silence, size_t(s_rate / 60)); }
+    const double before = s_paced ? now_ms() : 0;
+    s_audio(both, points);
+    if (s_paced) s_pace.sent(now_ms() - before);
     if (c.quit) { // "Quit" in a game's own menu. Not online, where this moment may still be taken back: there the game stops
         c.quit = 0;
         if (s_machine->own_clock) s_env(RETRO_ENVIRONMENT_SHUTDOWN, nullptr);

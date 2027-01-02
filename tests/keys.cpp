@@ -52,6 +52,7 @@ static bool env(unsigned cmd, void *data)
         return true;
     }
     if (cmd == RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK) { keys = *static_cast<retro_keyboard_callback *>(data); return true; }
+    if (cmd == 62) return true; // this player watches over its sound reserve, so the core needn't
     if (cmd == (81 | RETRO_ENVIRONMENT_EXPERIMENTAL)) { *static_cast<unsigned *>(data) = wanted; return wanted > 0; } // the sound rate
     if (cmd == RETRO_ENVIRONMENT_GET_LOG_INTERFACE) { static_cast<retro_log_callback *>(data)->log = note; return true; }
     return cmd == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT;
